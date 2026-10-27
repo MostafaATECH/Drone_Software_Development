@@ -1,0 +1,49 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "serialPort",
+      "type": "promptString",
+      "description": "ST-LINK COM port",
+      "default": "COM3"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "West Build (LED_Exercise)",
+      "type": "process",
+      "command": "C:/Users/Acer/zephyrproject/.venv/Scripts/west.exe",
+      "args": [
+        "build", "-p", "auto",
+        "-b", "nucleo_wl55jc/stm32wl55xx",
+        "C:/Users/Acer/Desktop/UNIVER~1/EMBEDD~1/projects/LED_EX~1",
+        "-d", "C:/Users/Acer/Desktop/UNIVER~1/EMBEDD~1/projects/LED_EX~1/build",
+        "--",
+        "-DZephyr-sdk_DIR=C:/Users/Acer/Desktop/UNIVER~1/tools/ZEPHYR~1.1/cmake",
+        "-DUSER_CACHE_DIR=C:/Users/Acer/Desktop/UNIVER~1/EMBEDD~1/projects/LED_EX~1/.zephyr-cache",
+        "-DDTC_OVERLAY_FILE=C:/Users/Acer/Desktop/UNIVER~1/EMBEDD~1/projects/LED_EX~1/boards/nucleo_wl55jc.overlay",
+        "-DCONF_FILE=C:/Users/Acer/Desktop/UNIVER~1/EMBEDD~1/projects/LED_EX~1/confs/prj_nucleo_wl55jc.conf",
+        "-DPython3_EXECUTABLE=C:/Users/Acer/zephyrproject/.venv/Scripts/python.exe",
+        "-DUSE_CCACHE=0"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "ZEPHYR_BASE": "C:/Users/Acer/zephyrproject/zephyr",
+          "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
+          "ZEPHYR_SDK_INSTALL_DIR": "C:/Users/Acer/Desktop/University programing/tools/zephyr-sdk-1.0.1",
+          "PYTHONDONTWRITEBYTECODE": "1"
+        }
+      },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Serial Monitor (LED_Exercise)",
+      "type": "process",
+      "command": "C:/Users/Acer/zephyrproject/.venv/Scripts/python.exe",
+      "args": ["-B", "-m", "serial.tools.miniterm", "${input:serialPort}", "115200", "--eol", "LF"],
+      "problemMatcher": []
+    }
+  ]
+}
