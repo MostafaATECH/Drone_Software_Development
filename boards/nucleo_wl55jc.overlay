@@ -1,0 +1,90 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+    aliases {
+        imu0 = &mpu6050;
+        env0 = &si7021;
+        gps-uart = &usart1;
+
+        red-led = &rgb_red;
+        green-led = &rgb_green;
+        blue-led = &rgb_blue;
+    };
+
+    /* LDR ADC configuration */
+    zephyr,user {
+        io-channels = <&adc1 5>;
+        io-channel-names = "ldr";
+    };
+
+    /* RGB LED - Common anode */
+    rgb_leds: rgb-leds {
+        compatible = "gpio-leds";
+
+        rgb_red: red {
+            gpios = <&gpiob 5 GPIO_ACTIVE_LOW>;
+            label = "RGB red";
+        };
+
+        rgb_green: green {
+            gpios = <&gpiob 8 GPIO_ACTIVE_LOW>;
+            label = "RGB green";
+        };
+
+        rgb_blue: blue {
+            gpios = <&gpiob 10 GPIO_ACTIVE_LOW>;
+            label = "RGB blue";
+        };
+    };
+};
+
+/* I2C2 - MPU6050 + Si7021 */
+&i2c2 {
+    status = "okay";
+    clock-frequency = <I2C_BITRATE_FAST>;
+
+    mpu6050: mpu6050@68 {
+        compatible = "invensense,mpu6050";
+        reg = <0x68>;
+        status = "okay";
+
+        accel-fs = <2>;
+        gyro-fs = <250>;
+    };
+
+    si7021: si7021@40 {
+        compatible = "silabs,si7006";
+        reg = <0x40>;
+        status = "okay";
+    };
+};
+
+/* GPS - USART1 */
+&usart1 {
+    status = "okay";
+
+    pinctrl-0 = <&usart1_tx_pb6 &usart1_rx_pb7>;
+    pinctrl-names = "default";
+
+    current-speed = <9600>;
+};
+
+/* LDR - ADC1 channel 5 */
+&adc1 {
+    status = "okay";
+
+    #address-cells = <1>;
+    #size-cells = <0>;
+
+    channel@5 {
+        reg = <5>;
+
+        zephyr,gain = "ADC_GAIN_1";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,input-positive = <5>;
+        zephyr,resolution = <12>;
+    };
+};
