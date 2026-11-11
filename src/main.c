@@ -19,11 +19,12 @@ int gps_ret = GPS_Init();
 
 printk("[MAIN] GPS_Init returned: %d\n", gps_ret);
 
-if (gps_ret == 0) {
-    printk("[MAIN] GPS initialized successfully\n");
-} else {
+    if (gps_ret == 0) {
+         printk("[MAIN] GPS initialized successfully\n");
+    }
+    else {
     printk("[MAIN] GPS initialization failed: %d\n", gps_ret);
-}
+    }
 
     /* Initialize IMU */
     if (IMU_Init() == 0) {

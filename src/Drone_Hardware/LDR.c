@@ -4,6 +4,7 @@
 
 #include "Drone_Hardware/LDR.h"
 
+#define ADC_MAX_VALUE 4095.0f
 #define LDR_NODE DT_PATH(zephyr_user)
 
 static const struct adc_dt_spec ldr_adc =
@@ -14,7 +15,8 @@ static int bright_value = -1;
 
 int LDR_Init(void)
 {
-    if (!adc_is_ready_dt(&ldr_adc)) {
+    if (!adc_is_ready_dt(&ldr_adc))
+    {
         return -ENODEV;
     }
 
@@ -29,7 +31,8 @@ void LDR_SetCalibration(int dark_raw, int bright_raw)
 
 int LDR_Read(struct LDR_Data *data)
 {
-    if (data == NULL) {
+    if (data == NULL)
+    {
         return -EINVAL;
     }
 
@@ -42,16 +45,17 @@ int LDR_Read(struct LDR_Data *data)
 
     int ret = adc_sequence_init_dt(
         &ldr_adc,
-        &sequence
-    );
+        &sequence);
 
-    if (ret < 0) {
+    if (ret < 0)
+    {
         return ret;
     }
 
     ret = adc_read_dt(&ldr_adc, &sequence);
 
-    if (ret < 0) {
+    if (ret < 0)
+    {
         return ret;
     }
 
@@ -61,32 +65,23 @@ int LDR_Read(struct LDR_Data *data)
 
     ret = adc_raw_to_millivolts_dt(
         &ldr_adc,
-        &millivolts
-    );
+        &millivolts);
 
     data->millivolts = (ret == 0) ? millivolts : -1;
 
-    if (dark_value >= 0 &&
-        bright_value >= 0 &&
-        dark_value != bright_value) {
+    float percentage =
+        ((ADC_MAX_VALUE - (float)raw_value) / ADC_MAX_VALUE) * 100.0f;
 
-        float percentage =
-            100.0f * (raw_value - dark_value) /
-            (float)(bright_value - dark_value);
-
-        if (percentage < 0.0f) {
-            percentage = 0.0f;
-        }
-
-        if (percentage > 100.0f) {
-            percentage = 100.0f;
-        }
-
-        data->light_percentage = percentage;
-    }
-    else {
-        data->light_percentage = -1.0f;
+    if (percentage < 0.0f)
+    {
+        percentage = 0.0f;
     }
 
+    if (percentage > 100.0f)
+    {
+        percentage = 100.0f;
+    }
+
+    data->light_percentage = percentage;
     return 0;
 }

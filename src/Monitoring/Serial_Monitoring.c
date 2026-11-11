@@ -15,37 +15,44 @@ void Serial_Monitoring_Run(void)
     struct LDR_Data ldr;
     struct TH_Data th;
 
+    /* GPS */
+       
     printk("\n");
     printk("====================================\n");
-    printk("          DRONE TELEMETRY\n");
+    printk("             GPS STATUS\n");
     printk("====================================\n");
 
-    /* GPS */
     if (GPS_Read(&gps) == 0) {
-
         if (gps.fix) {
+            printk("  STATUS:       FIX ACQUIRED\n\n");
+            printk("  LATITUDE:     %.6f deg\n", gps.latitude);
+            printk("  LONGITUDE:    %.6f deg\n", gps.longitude);
+            printk("  ALTITUDE:     %.2f m\n", (double)gps.altitude);
+            printk("  SATELLITES:   %d\n", gps.satellites);
 
-            printk("\n[GPS]\n");
-
-            printk("Latitude: %.6f\n", gps.latitude);
-            printk("Longitude: %.6f\n", gps.longitude);
-            printk("Altitude: %.2f m\n", (double)gps.altitude);
-
-            printk("Satellites: %d\n", gps.satellites);
-
-            printk("UTC: %02d:%02d:%02d\n",
+            printk("  UTC TIME:     %02d:%02d:%02d\n",
                    gps.hours,
                    gps.minutes,
                    gps.seconds);
         }
         else {
-            printk("[GPS] No position fix. Satellites: %d\n",
-                   gps.satellites);
+            printk("  STATUS:       NO FIX\n\n");
+            printk("  LATITUDE:     --.------\n");
+            printk("  LONGITUDE:    --.------\n");
+            printk("  ALTITUDE:     --.--- m\n");
+            printk("  SATELLITES:   %d\n", gps.satellites);
+            printk("  UTC TIME:     %02d:%02d:%02d\n",
+                   gps.hours,
+                   gps.minutes,
+                   gps.seconds);
         }
     }
     else {
-        printk("[GPS] Waiting for NMEA data\n");
+        printk("  STATUS:       WAITING FOR DATA\n");
+        printk("  GPS module has not provided valid data\n");
     }
+
+    printk("====================================\n");
 
     /* IMU */
     if (IMU_Read(&imu) == 0) {
@@ -79,8 +86,7 @@ void Serial_Monitoring_Run(void)
         printk("Voltage: %d mV\n", ldr.millivolts);
 
         if (ldr.light_percentage >= 0.0f) {
-            printk("Light: %.1f %%\n",
-                   (double)ldr.light_percentage);
+            printk("Light: %.1f %%\n", (double)ldr.light_percentage);
         }
         else {
             printk("Light: Not calibrated\n");
