@@ -22,7 +22,7 @@ void Serial_Monitoring_Run(void)
     printk("             GPS STATUS\n");
     printk("====================================\n");
 
-    if (GPS_Read(&gps) == 0) {
+    if ( GPS_GetData( &gps ) == 0 ) {
         if (gps.fix) {
             printk("  STATUS:       FIX ACQUIRED\n\n");
             printk("  LATITUDE:     %.6f deg\n", gps.latitude);
