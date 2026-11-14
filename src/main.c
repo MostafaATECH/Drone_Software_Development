@@ -10,6 +10,7 @@
 #include "Management/Mean_Data_Analysis.h"
 
 #include "Monitoring/Serial_Monitoring.h"
+#include "Monitoring/Data_sending.h"
 
 int main(void)
 {
@@ -101,9 +102,10 @@ int main(void)
     while (1)
     {
 
-        Serial_Monitoring_Run();
+        //Serial_Monitoring_Run();
+        Data_Sending_Run();
 
-        k_sleep(K_SECONDS(2));
+        k_sleep( K_MSEC(100) );
     }
 
     return 0;
