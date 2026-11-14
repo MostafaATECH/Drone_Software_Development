@@ -6,6 +6,9 @@
 #include "Drone_Hardware/LDR.h"
 #include "Drone_Hardware/T_H.h"
 
+#include "Management/IMU_Processing.h"
+#include "Management/Mean_Data_Analysis.h"
+
 #include "Monitoring/Serial_Monitoring.h"
 
 void Serial_Monitoring_Run(void)
@@ -55,7 +58,7 @@ void Serial_Monitoring_Run(void)
     printk("====================================\n");
 
     /* IMU */
-    if (IMU_Read(&imu) == 0) {
+    if (IMU_Processing_GetData(&imu) == 0) {
 
         printk("\n[IMU]\n");
 
@@ -72,6 +75,13 @@ void Serial_Monitoring_Run(void)
                (double)imu.gyro_x,
                (double)imu.gyro_y,
                (double)imu.gyro_z);
+
+        printk("Orientation (degrees):\n");
+
+        printk("Roll: %.2f Pitch: %.2f Yaw: %.2f\n",
+               (double)imu.roll,
+               (double)imu.pitch,
+               (double)imu.yaw);
     }
     else {
         printk("[IMU] Reading error\n");
@@ -87,6 +97,8 @@ void Serial_Monitoring_Run(void)
 
         if (ldr.light_percentage >= 0.0f) {
             printk("Light: %.1f %%\n", (double)ldr.light_percentage);
+
+            Mean_Data_Analysis_AddLight(&ldr);
         }
         else {
             printk("Light: Not calibrated\n");
@@ -106,10 +118,14 @@ void Serial_Monitoring_Run(void)
 
         printk("Humidity: %.2f %%\n",
                (double)th.humidity);
+
+        Mean_Data_Analysis_AddEnvironment(&th);
     }
     else {
         printk("[ENVIRONMENT] Reading error\n");
     }
+
+    Mean_Data_Analysis_PrintIfReady();
 
     printk("\n====================================\n");
 }

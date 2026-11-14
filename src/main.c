@@ -6,12 +6,17 @@
 #include "Drone_Hardware/LDR.h"
 #include "Drone_Hardware/T_H.h"
 
+#include "Management/IMU_Processing.h"
+#include "Management/Mean_Data_Analysis.h"
+
 #include "Monitoring/Serial_Monitoring.h"
 
 int main(void)
 {
     printk("\n");
     printk("Starting Drone Tracking System...\n");
+
+    Mean_Data_Analysis_Init();
 
     /* Initialize GPS hardware */
     int gps_ret = GPS_Init();
@@ -37,10 +42,32 @@ int main(void)
         printk("GPS initialization failed: %d\n", gps_ret);
     }
 
-    /* Initialize IMU */
-    if (IMU_Init() == 0)
+    /* Initialize and Calibrate IMU */
+    int imu_ret = IMU_Init();
+    if (imu_ret == 0)
     {
         printk("IMU initialized successfully\n");
+
+        imu_ret = IMU_Calibrate();
+        if (imu_ret == 0)
+        {
+            printk("IMU calibrated successfully\n");
+
+            imu_ret = IMU_Processing_Start();
+
+            if (imu_ret == 0)
+            {
+                printk("IMU processing started successfully\n");
+            }
+            else
+            {
+                printk("IMU processing failed: %d\n", imu_ret);
+            }
+        }
+        else
+        {
+            printk("IMU calibration failed: %d\n", imu_ret);
+        }
     }
     else
     {
@@ -76,7 +103,7 @@ int main(void)
 
         Serial_Monitoring_Run();
 
-        k_sleep(K_SECONDS(0.5));
+        k_sleep(K_SECONDS(2));
     }
 
     return 0;
