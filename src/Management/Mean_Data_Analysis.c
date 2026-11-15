@@ -1,3 +1,4 @@
+/* Collect valid samples and report mean/min/max for each NORMAL-mode window. */
 #include "Management/Mean_Data_Analysis.h"
 
 #include <zephyr/kernel.h>
@@ -30,9 +31,11 @@ static int64_t analysis_start_ms;
 
 static bool analysis_enabled;
 static bool result_ready;
+/* Order: light, temperature, humidity, acceleration magnitude, gyro magnitude. */
 static struct Value_Statistics finished_results[5];
 
 /* The IMU and serial threads share these values. */
+/* The IMU, slow-sensor and main threads share these values, so use a mutex. */
 K_MUTEX_DEFINE(mean_data_mutex);
 
 /* Clear one statistics structure. */
@@ -54,6 +57,10 @@ static void Mean_Data_ResetAll(void)
     Mean_Data_ResetValue(&angular_velocity_statistics);
 }
 
+/*
+ * Save the completed window before adding a sample from the next one.
+ * Callers already hold the mutex, so this helper does not lock it again.
+ */
 /* Called with the mutex locked, before adding a sample to its window. */
 static void Mean_Data_CloseWindowIfReady(void)
 {
@@ -69,6 +76,7 @@ static void Mean_Data_CloseWindowIfReady(void)
     finished_results[4] = angular_velocity_statistics;
     result_ready = true;
     Mean_Data_ResetAll();
+    /* Advance the deadline by 30 seconds so small scheduling delays do not add up. */
     analysis_start_ms += ANALYSIS_WINDOW_MS;
 
     /* Do not include a long interruption in the next window. */
@@ -115,6 +123,7 @@ static void Mean_Data_PrintValue(
         return;
     }
 
+    /* Divide by valid sample count, not by the number of printed reports. */
     float mean =
         statistics->sum / (float)statistics->sample_count;
 
@@ -129,6 +138,7 @@ static void Mean_Data_PrintValue(
     );
 }
 
+/* Clear all totals at startup. Modes enables collection when NORMAL begins. */
 void Mean_Data_Analysis_Init(void)
 {
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
@@ -141,6 +151,7 @@ void Mean_Data_Analysis_Init(void)
     k_mutex_unlock(&mean_data_mutex);
 }
 
+/* A mode change discards the partial window and starts a fresh one if enabled. */
 void Mean_Data_Analysis_SetEnabled(bool enabled)
 {
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
@@ -151,6 +162,7 @@ void Mean_Data_Analysis_SetEnabled(bool enabled)
     k_mutex_unlock(&mean_data_mutex);
 }
 
+/* Called once for each successful sample from the IMU processing thread. */
 void Mean_Data_Analysis_AddIMU(const struct IMU_Data *imu)
 {
     if (imu == NULL) {
@@ -198,6 +210,7 @@ void Mean_Data_Analysis_AddIMU(const struct IMU_Data *imu)
     k_mutex_unlock(&mean_data_mutex);
 }
 
+/* Called for a new light measurement, not for each cached copy sent to SIMU. */
 void Mean_Data_Analysis_AddLight(const struct LDR_Data *ldr)
 {
     if (ldr == NULL) {
@@ -226,6 +239,7 @@ void Mean_Data_Analysis_AddLight(const struct LDR_Data *ldr)
     k_mutex_unlock(&mean_data_mutex);
 }
 
+/* Add temperature and humidity from the same successful sensor reading. */
 void Mean_Data_Analysis_AddEnvironment(
     const struct TH_Data *environment)
 {
@@ -254,6 +268,7 @@ void Mean_Data_Analysis_AddEnvironment(
     k_mutex_unlock(&mean_data_mutex);
 }
 
+/* Modes calls this in NORMAL; return quickly if no completed window is ready. */
 void Mean_Data_Analysis_PrintIfReady(void)
 {
     struct Value_Statistics light_result;
@@ -274,6 +289,10 @@ void Mean_Data_Analysis_PrintIfReady(void)
         return;
     }
 
+    /*
+     * Copy the saved results locally so collection can continue
+     * while this completed window is being printed.
+     */
     /*
      * Copy the finished results before starting
      * the next 30-second window.

@@ -1,4 +1,5 @@
 
+/* Read and calibrate the MPU6050. Angle calculation is in IMU_Processing.c. */
 #include "Drone_Hardware/IMU.h"
 
 #include <zephyr/device.h>
@@ -25,6 +26,7 @@ static float gyro_bias_y;
 static float gyro_bias_z;
 
 /* Inicialización del MPU6050 */
+/* Find the MPU6050 from the overlay and check that its driver is ready. */
 int IMU_Init(void)
 {
     imu_device = DEVICE_DT_GET(DT_NODELABEL(mpu6050));
@@ -41,6 +43,7 @@ int IMU_Init(void)
 
 
 // Calibración del giroscopio
+// Measure the stationary gyroscope offset before starting normal sampling.
 /*
 Stationary gyro samples
         ↓
@@ -63,6 +66,10 @@ int IMU_Calibrate(void)
 
     struct sensor_value gyro[3];
 
+    /*
+     * The sensor must stay still while these samples are collected.
+     * A failed read stops calibration; it must not be counted as a zero sample.
+     */
     /* The sensor must stay still while these samples are collected. */
     for (int sample = 0; sample < IMU_CALIBRATION_SAMPLES; sample++) {
         int ret = sensor_sample_fetch(imu_device);
@@ -90,6 +97,7 @@ int IMU_Calibrate(void)
         sum_z +=
             (float)sensor_value_to_double(&gyro[2]) * RAD_TO_DEG;
 
+        /* Leave a gap between samples without keeping the CPU busy. */
         k_sleep(K_MSEC(IMU_CALIBRATION_DELAY_MS));
     }
 
@@ -104,6 +112,7 @@ int IMU_Calibrate(void)
 
 
 /* Lectura de acelerómetro y giroscopio */
+/* Fill the caller's structure with acceleration and bias-corrected gyro rates. */
 int IMU_Read(struct IMU_Data *data)
 {
     if (data == NULL) {
@@ -117,6 +126,7 @@ int IMU_Read(struct IMU_Data *data)
     struct sensor_value accel[3];
     struct sensor_value gyro[3];
 
+    /* Fetch once, then get both sets of axes from the driver's stored sample. */
     int ret = sensor_sample_fetch(imu_device);
 
     if (ret < 0) {
@@ -124,6 +134,7 @@ int IMU_Read(struct IMU_Data *data)
     }
 
     /* Lectura del acelerómetro */
+    /* Copy the three acceleration axes from the fetched sample. */
     ret = sensor_channel_get(
         imu_device,
         SENSOR_CHAN_ACCEL_XYZ,
@@ -135,6 +146,7 @@ int IMU_Read(struct IMU_Data *data)
     }
 
     /* Lectura del giroscopio */
+    /* Copy the three rotation-rate axes from the same fetched sample. */
     ret = sensor_channel_get(
         imu_device,
         SENSOR_CHAN_GYRO_XYZ,
@@ -146,11 +158,13 @@ int IMU_Read(struct IMU_Data *data)
     }
 
     /* Aceleración en m/s² */
+    /* Zephyr already converts acceleration to m/s2, so no raw scaling is needed. */
     data->accel_x = (float)sensor_value_to_double(&accel[0]);
     data->accel_y = (float)sensor_value_to_double(&accel[1]);
     data->accel_z = (float)sensor_value_to_double(&accel[2]);
 
         /* Convert to degrees/s and remove the stationary offset. */
+    /* Zephyr gives gyro rates in rad/s; convert to degrees/s and subtract bias. */
     data->gyro_x =
         (float)sensor_value_to_double(&gyro[0]) * RAD_TO_DEG
         - gyro_bias_x;

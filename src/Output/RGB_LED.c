@@ -1,3 +1,4 @@
+/* Control the three common-anode LED channels using simple on/off GPIO outputs. */
 #include "Output/RGB_LED.h"
 
 #include <zephyr/drivers/gpio.h>
@@ -15,6 +16,7 @@ static const struct gpio_dt_spec blue_led =
 
 static bool rgb_ready;
 
+/* Set up all channels once; do not select a mode colour until setup succeeds. */
 int RGB_LED_Init(void)
 {
     rgb_ready = false;
@@ -45,6 +47,7 @@ int RGB_LED_Init(void)
     return 0;
 }
 
+/* Select the channels for one colour. RGB_OFF leaves all three channels off. */
 int RGB_LED_SetColor(enum RGB_Color color)
 {
     if (!rgb_ready) {
@@ -79,9 +82,11 @@ int RGB_LED_SetColor(enum RGB_Color color)
     return gpio_pin_set_dt(&blue_led, blue_on);
 }
 
+/* State-to-colour helper for NORMAL; the caller is responsible for mode selection. */
 int RGB_LED_ShowStatus(enum Drone_State state)
 {
     /* TEST and SIMU keep their mode colour even when the state changes. */
+    /* Do not call this to override blue in TEST or purple in SIMU. */
     switch (state) {
     case DRONE_IDLE:
         return RGB_LED_SetColor(RGB_GREEN);

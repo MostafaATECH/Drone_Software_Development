@@ -1,4 +1,5 @@
 
+/* Convert global GPS fixes into local position and estimated velocity. */
 #include "Management/GPS_Processing.h"
 #include "Drone_Hardware/GPS.h"
 
@@ -32,6 +33,7 @@ static struct GPS_ProcessedData latest_gps_data;
 /* Protects the processed GPS values shared with the telemetry thread. */
 K_MUTEX_DEFINE(gps_processing_mutex);
 
+/* Reset the reference position once at startup, not on each mode change. */
 int GPS_Processing_Init(void)
 {
     k_mutex_lock(&gps_processing_mutex, K_FOREVER);
@@ -57,6 +59,7 @@ int GPS_Processing_Init(void)
     return 0;
 }
 
+/* Called often by Modes; only a new valid GGA sentence changes the result. */
 int GPS_Processing_Update(void)
 {
     if (!gps_processing_initialized) {
@@ -85,6 +88,7 @@ int GPS_Processing_Update(void)
 
     last_update_id = gps.update_id;
 
+    /* The trigonometric calculations below use radians, not degrees. */
     double latitude_rad =
         gps.latitude * GPS_DEGREES_TO_RADIANS;
 
@@ -96,6 +100,7 @@ int GPS_Processing_Update(void)
 
         origin_latitude_rad = latitude_rad;
         origin_longitude_rad = longitude_rad;
+        /* Longitude distances get smaller as we move away from the equator. */
         origin_cos_latitude = cos(origin_latitude_rad);
 
         previous_x = 0.0f;
@@ -122,6 +127,7 @@ int GPS_Processing_Update(void)
         return 0;
     }
 
+    /* Local approximation near the origin: X East, Y North, Z Up, all in metres. */
     /* Convert longitude displacement into East position (X). */
     float x = (float)(
         GPS_EARTH_RADIUS_M *
@@ -147,6 +153,7 @@ int GPS_Processing_Update(void)
     /* The first sample after a fix loss only restarts the velocity timing. */
     if (last_sample_time_ms != 0 && elapsed_time_ms > 0) {
 
+        /* Velocity = change in position / seconds between processed fixes. */
         float elapsed_seconds =
             (float)elapsed_time_ms / 1000.0f;
 
@@ -171,6 +178,7 @@ int GPS_Processing_Update(void)
 
     latest_gps_data.valid = true;
 
+    /* Save this position and time for the next new fix. */
     previous_x = x;
     previous_y = y;
     previous_z = z;
@@ -182,6 +190,7 @@ int GPS_Processing_Update(void)
     return 0;
 }
 
+/* Copy the latest result under the lock; -EAGAIN means it is not valid yet. */
 int GPS_Processing_GetData(struct GPS_ProcessedData *data)
 {
     if (data == NULL) {

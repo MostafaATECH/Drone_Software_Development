@@ -1,3 +1,4 @@
+/* Sample the IMU in its own thread and integrate gyro rates into angles. */
 #include "Management/IMU_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
 
@@ -24,6 +25,7 @@ static bool imu_data_ready;
 static int imu_last_error;
 static bool imu_thread_started;
 
+/* Keep readers from copying a partly updated sample. */
 K_MUTEX_DEFINE(imu_data_mutex);
 
 K_THREAD_STACK_DEFINE(
@@ -38,6 +40,10 @@ static void IMU_UpdateAngles(
     struct IMU_Data *data,
     float elapsed_seconds)
 {
+    /*
+     * Degrees/s multiplied by seconds gives a change in degrees.
+     * These angles are relative to startup and can drift over time.
+     */
     /* Integrate angular velocity to estimate the angles. */
     roll_angle += data->gyro_x * elapsed_seconds;
     pitch_angle += data->gyro_y * elapsed_seconds;
@@ -55,12 +61,14 @@ static void IMU_Processing_Thread(
     void *arg2,
     void *arg3)
 {
+    /* Zephyr requires these three arguments, but this thread does not use them. */
     ARG_UNUSED(arg1);
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
     int64_t previous_sample_ms = 0;
 
+    /* One cycle: read, calculate, publish, then sleep for the remaining period. */
     while (1) {
         int64_t cycle_start_ms = k_uptime_get();
         struct IMU_Data sample = {0};
@@ -71,6 +79,7 @@ static void IMU_Processing_Thread(
             int64_t current_sample_ms = k_uptime_get();
             float elapsed_seconds = 0.0f;
 
+            /* The first good sample has no previous timestamp, so dt stays zero. */
             if (previous_sample_ms != 0) {
                 elapsed_seconds =
                     (current_sample_ms - previous_sample_ms)
@@ -83,6 +92,7 @@ static void IMU_Processing_Thread(
 
             k_mutex_lock(&imu_data_mutex, K_FOREVER);
 
+            /* Publish one complete sample; reports only copy this stored data. */
             latest_imu_data = sample;
             imu_data_ready = true;
             imu_last_error = 0;
@@ -118,6 +128,7 @@ static void IMU_Processing_Thread(
             ));
         }
         else {
+            /* The cycle overran: let another ready thread run instead of spinning. */
             k_yield();
         }
     }
@@ -138,6 +149,7 @@ int IMU_Processing_Start(void)
     imu_data_ready = false;
     imu_last_error = 0;
 
+    /* Stack is reserved memory for this thread; priority decides when it runs. */
     k_thread_create(
         &imu_thread_data,
         imu_thread_stack,
@@ -174,6 +186,7 @@ int IMU_Processing_GetData(struct IMU_Data *data)
 
     k_mutex_unlock(&imu_data_mutex);
 
+    /* Do not report the old stored sample as current after a read failure. */
     if (last_error < 0) {
         return last_error;
     }

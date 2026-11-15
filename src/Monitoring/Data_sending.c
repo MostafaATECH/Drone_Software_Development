@@ -1,3 +1,4 @@
+/* Build one simulator frame from cached readings; Modes controls the 10 Hz timing. */
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
@@ -21,6 +22,7 @@
 // $SIMU1 ddddd dddddddddd  d   dd   sDD.dddddd sDDD.dddddd sIIIII.d sIIII.dd sIIII.dd sIIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd DDD.d  sDDD.d DDD.d Fixed enum  HHHH   HH  \r\n
 // $SIMU1 (Seq)   (TMS)    (GF)(SAT)   (LAT)      (LON)      (ALT)     (X)       (Y)      (Z)     (VX)   (VY)     (VZ)   (ROLL) (PITCH)  (YAW)   (AX)    (AY)    (AZ)     (GX)    (GY)   (GZ)  (LIGHT) (TEMP) (HUM) (STATE)    (FLAGS) CS  \r\n
 
+/* No human-readable messages belong here because this runs in SIMU mode. */
 void Data_Sending_Run(void)
 {
     SIMU_Data data = {0};
@@ -36,6 +38,7 @@ void Data_Sending_Run(void)
     int ldr_ret = readings.ldr_ret;
     int th_ret = readings.th_ret;
 
+    /* Static keeps the count between calls. A uint16_t wraps after 65535. */
     static uint16_t sequence = 0;
 
     data.sequence = sequence++; // SEQ, dont need to check for overflow, it will wrap around automatically UINT16 = 65535
@@ -60,6 +63,7 @@ void Data_Sending_Run(void)
     struct GPS_ProcessedData gps_processed = readings.gps_processed;
     int position_ret = readings.position_ret;
 
+    /* Only publish local coordinates when both the GPS fix and processing are valid. */
     if (gps_ret == 0 && gps.fix && position_ret == 0) {
         data.x = gps_processed.x; // X
         data.y = gps_processed.y; // Y
@@ -108,9 +112,11 @@ void Data_Sending_Run(void)
         data.light = ldr.light_percentage; // LIGHT
     }
 
+    /* Cached TH values may repeat; their error flag still tells us if the last read failed. */
     data.temperature = th.temperature; // TEMP
     data.humidity = th.humidity;       // HUM
 
+    /* Underscores pad the state to the protocol's fixed eight characters. */
     switch (Drone_Status_Get()) {
     case DRONE_FLYING:
         strcpy(data.state, "FLYING__");
@@ -129,6 +135,7 @@ void Data_Sending_Run(void)
     int frame_gps_ret = gps_ret != 0 ? gps_ret : position_ret;
     data.flags = CalculateFlags( frame_gps_ret, imu_ret, ldr_ret, th_ret, data.gps_fix ); // FLAGS
 
+    /* 221 transmitted characters plus one final C string terminator. */
     char frame[222];
 
     int frame_length = CreateFrame( &data, frame, sizeof(frame) );
@@ -137,6 +144,7 @@ void Data_Sending_Run(void)
         /* Raw UART preserves exactly one CRLF; printk adds another CR. */
         const struct device *console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
         if (device_is_ready(console)) {
+            /* Send the finished frame byte by byte, including its one CRLF ending. */
             for (int i = 0; i < frame_length; i++) {
                 uart_poll_out(console, frame[i]);
             }
@@ -144,9 +152,11 @@ void Data_Sending_Run(void)
     }  
 }
 
+/* Each bit reports one data-validity condition; it is separate from drone state. */
 uint16_t CalculateFlags( int gps_ret, int imu_ret, int ldr_ret, int th_ret, uint8_t gps_fix ){
     uint16_t flags = 0;
 
+    /* |= sets a bit without clearing any flags already set. */
     /* Bit 0: IMU invalid or communication error */
     if ( imu_ret != 0 ) {
         flags |= 0x0001;
@@ -170,10 +180,12 @@ uint16_t CalculateFlags( int gps_ret, int imu_ret, int ldr_ret, int th_ret, uint
     return flags;
 }
 
+/* Combine the body bytes using XOR so the receiver can check the same result. */
 static uint8_t CalculateChecksum(const char *data)
 {
     uint8_t checksum = 0;
 
+    /* Stop at the C string terminator, which is not part of the checksum. */
     while (*data != '\0')
     {
         checksum ^= (uint8_t)*data;
@@ -183,6 +195,7 @@ static uint8_t CalculateChecksum(const char *data)
     return checksum;
 }
 
+/* Format fields in protocol order, then append the checksum and CRLF. */
 int CreateFrame( const SIMU_Data *data, char *frame, size_t frame_size ){
     int length;
     uint8_t checksum;
@@ -191,6 +204,10 @@ int CreateFrame( const SIMU_Data *data, char *frame, size_t frame_size ){
         return -1;
     }
 
+    /*
+     * snprintf limits buffer writes. Widths set padding, and .1/.2/.6 set decimals.
+     * Widths are minimums: an oversized value can make the length check fail.
+     */
     length = snprintf( frame, frame_size,
         "$SIMU1,%05u,%010u,%1u,%02u,%+010.6f,%+011.6f,%+08.1f,"
         "%+08.2f,%+08.2f,%+08.2f,%+07.2f,%+07.2f,%+07.2f,"
@@ -230,11 +247,13 @@ int CreateFrame( const SIMU_Data *data, char *frame, size_t frame_size ){
     }
 
     /* Calculate XOR checksum from after '$' to the end of FLAGS */
+    /* Exclude '$'; the '*' and checksum text have not been appended yet. */
     checksum = CalculateChecksum( &frame[1] );
 
     /* Append checksum and CRLF */
     int suffix_length = snprintf( &frame[length], frame_size - length, "*%02X\r\n", checksum );
 
+    /* The suffix is '*' + two hexadecimal digits + carriage return + newline. */
     if (suffix_length != 5) {
      return -1;
     }

@@ -1,3 +1,7 @@
+/*
+ * B1 selects the operating mode. Mode controls reporting and the LED colour.
+ * Drone_Status separately decides IDLE/FLYING/PROBLEM from the sensor readings.
+ */
 #include "Management/Modes.h"
 #include "Management/Drone_Status.h"
 #include "Management/IMU_Processing.h"
@@ -18,6 +22,7 @@
 #define NORMAL_REPORT_MS     5000
 #define SIMU_REPORT_MS       100
 
+/* sw0 is the onboard B1 button from Zephyr's board definition. */
 static const struct gpio_dt_spec mode_button =
     GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 
@@ -25,21 +30,26 @@ static enum Operating_Mode current_mode = MODE_TEST;
 static struct Modes_Data latest_data;
 static int64_t next_report_ms;
 static bool button_ready;
+/* Last electrical reading and last reading accepted after the debounce time. */
 static int button_last;
 static int button_stable;
 static int64_t button_changed_ms;
+/* Remember the output colour so unchanged colours do not rewrite the GPIO pins. */
 static int previous_color = -1;
 
+/* Only hold this lock while copying data, never during a slow sensor read. */
 K_MUTEX_DEFINE(sensor_data_mutex);
 K_THREAD_STACK_DEFINE(slow_sensor_stack, 1536);
 static struct k_thread slow_sensor_thread;
 
+/* Read LDR and TH independently of how often the current mode prints reports. */
 static void Slow_Sensor_Thread(void *a, void *b, void *c)
 {
     ARG_UNUSED(a);
     ARG_UNUSED(b);
     ARG_UNUSED(c);
 
+    /* Read once per period and keep the last successful values if a read fails. */
     while (1) {
         int64_t next_read_ms = k_uptime_get() + SLOW_SENSOR_MS;
         struct LDR_Data ldr = {0};
@@ -50,6 +60,7 @@ static void Slow_Sensor_Thread(void *a, void *b, void *c)
         int th_ret = TH_Read(&th);
 
         k_mutex_lock(&sensor_data_mutex, K_FOREVER);
+        /* Keep current errors too, so old cached values are not mistaken for new ones. */
         latest_data.ldr_ret = ldr_ret;
         latest_data.th_ret = th_ret;
         if (ldr_ret == 0) {
@@ -72,6 +83,7 @@ static void Slow_Sensor_Thread(void *a, void *b, void *c)
     }
 }
 
+/* Accept a button change only after it stays stable for 40 ms. */
 static void Modes_CheckButton(int64_t now_ms)
 {
     if (!button_ready) {
@@ -95,6 +107,7 @@ static void Modes_CheckButton(int64_t now_ms)
     }
 
     button_stable = pressed;
+    /* Releases are remembered but do not advance the mode. */
     if (!pressed) {
         return;
     }
@@ -112,13 +125,16 @@ static void Modes_CheckButton(int64_t now_ms)
         break;
     }
 
+    /* Start/stop statistics with the mode, without resetting IMU/GPS processing. */
     Mean_Data_Analysis_SetEnabled(current_mode == MODE_NORMAL);
     next_report_ms = now_ms;
 }
 
+/* Start in TEST, create the slow-sensor thread once, and configure B1. */
 int Modes_Init(void)
 {
     current_mode = MODE_TEST;
+    /* No successful reading is available yet; do not treat zeroed fields as valid. */
     latest_data.gps_ret = -EAGAIN;
     latest_data.position_ret = -EAGAIN;
     latest_data.imu_ret = -EAGAIN;
@@ -143,17 +159,20 @@ int Modes_Init(void)
     if (ret < 0) {
         return ret;
     }
+    /* A button already held at startup must be released before it can advance. */
     button_last = button_stable = ret;
     button_changed_ms = k_uptime_get();
     button_ready = true;
     return 0;
 }
 
+/* Reports use this to identify the current operating mode. */
 enum Operating_Mode Modes_Get(void)
 {
     return current_mode;
 }
 
+/* Copy the shared readings and errors together for a report. */
 void Modes_GetData(struct Modes_Data *data)
 {
     if (data == NULL) {
@@ -164,6 +183,7 @@ void Modes_GetData(struct Modes_Data *data)
     k_mutex_unlock(&sensor_data_mutex);
 }
 
+/* Main calls this repeatedly; its return value tells main when to wake next. */
 int64_t Modes_Run(void)
 {
     int64_t now_ms = k_uptime_get();
@@ -193,6 +213,7 @@ int64_t Modes_Run(void)
     /* State detection runs in every mode, independently of printing. */
     Drone_Status_Update(&imu, imu_ret, gps_ret, ldr_ret, th_ret, now_ms);
 
+    /* TEST/SIMU colours override the state colour; NORMAL shows the state. */
     enum RGB_Color color;
     if (current_mode == MODE_TEST) {
         color = RGB_BLUE;
@@ -213,6 +234,7 @@ int64_t Modes_Run(void)
         Mean_Data_Analysis_PrintIfReady();
     }
 
+    /* Exactly one output format is selected, so text is not mixed into SIMU. */
     if (now_ms >= next_report_ms) {
         int period_ms;
         if (current_mode == MODE_SIMU) {
@@ -227,6 +249,7 @@ int64_t Modes_Run(void)
         /* Use a deadline so printing time is not added to each period. */
         next_report_ms += period_ms;
         now_ms = k_uptime_get();
+        /* After an overrun, avoid sending a burst of overdue reports. */
         if (next_report_ms <= now_ms) {
             next_report_ms = now_ms + period_ms;
         }

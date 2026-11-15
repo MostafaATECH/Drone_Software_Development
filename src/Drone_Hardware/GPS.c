@@ -1,4 +1,5 @@
 
+/* Receive GPS text over UART and publish the latest parsed GGA sentence. */
 #include "Drone_Hardware/GPS.h"
 
 #include <zephyr/device.h>
@@ -22,6 +23,7 @@
 
 /* UART */
 static const struct device *gps_uart;
+/* Temporary byte storage between the UART interrupt and the parser thread. */
 RING_BUF_DECLARE( gps_rx_buffer, GPS_BUFFER_SIZE );
 
 static char gps_line[ GPS_LINE_SIZE ];
@@ -34,12 +36,14 @@ static bool gps_data_received = false;
 static bool gps_initialized = false;
 static bool gps_thread_started = false;
 
+/* Prevent a reader from copying the GPS structure while it is being replaced. */
 K_MUTEX_DEFINE( gps_data_mutex );
 
 /* GPS thread */
 K_THREAD_STACK_DEFINE( gps_thread_stack, GPS_THREAD_STACK_SIZE );
 static struct k_thread gps_thread_data;
 
+/* Parse buffered bytes in a thread, keeping the interrupt callback short. */
 static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 {
     ARG_UNUSED( arg1 );
@@ -48,6 +52,7 @@ static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 
     struct GPS_Data data;
 
+    /* This checks for bytes every 20 ms; the GPS controls its own fix rate. */
     while ( 1 ) {
         GPS_Read( &data );
         k_sleep( K_MSEC( GPS_THREAD_INTERVAL_MS ) );
@@ -55,6 +60,7 @@ static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 }
 
 /* Coordinate conversion to degrees and minutes*/
+/* Convert NMEA degrees/minutes (for example 4030.0) to decimal degrees (40.5). */
 static double GPS_ConvertCoordinate( const char *coordinate, const char *direction){
 
     if ( coordinate == NULL || direction == NULL || coordinate[ 0 ] == '\0' ) {
@@ -66,6 +72,7 @@ static double GPS_ConvertCoordinate( const char *coordinate, const char *directi
     double minutes = raw - ( degrees * 100.0 );
     double result = ( double )degrees + minutes / 60.0;
 
+    /* South and West coordinates use negative signs. */
     if ( direction[ 0 ] == 'S' || direction[ 0 ] == 'W' ) {
         result = -result;
     }
@@ -80,6 +87,7 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
     int field_count = 0;
     char *p = line;
 
+    /* Split on commas without losing empty fields, which matter in NMEA. */
     while ( field_count < 15 ) {
         fields[ field_count++ ] = p;
         char *comma = strchr( p, ',' );
@@ -88,6 +96,7 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
             break;
         }
 
+        /* End this field, then move to the first character of the next one. */
         *comma = '\0';
         p = comma + 1;
     }
@@ -102,6 +111,10 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
         return -EINVAL;
     }
 
+    /*
+     * NMEA time is HHMMSS.sss in UTC.
+     * The current atoi calls read beyond each two-digit pair; this still needs fixing.
+     */
     /* UTC time */
     if ( strlen( fields[ 1 ] ) >= 6 ) {
         data->hours = atoi( fields[ 1 ] );
@@ -125,6 +138,7 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
 }
 
 /* UART interrupt callback */
+/* Interrupt callback: move received bytes into the buffer, without parsing or printing. */
 static void GPS_UART_Callback( const struct device *dev, void *user_data )
 {
     uint8_t buffer[ 32 ];
@@ -132,6 +146,7 @@ static void GPS_UART_Callback( const struct device *dev, void *user_data )
 
     uart_irq_update( dev );
 
+    /* Drain the UART's available bytes in small blocks. */
     while ( uart_irq_rx_ready( dev ) ) {
         int received = uart_fifo_read( dev, buffer, sizeof( buffer ) );
 
@@ -152,6 +167,7 @@ int GPS_Init( void )
         return -ENODEV;
     }
 
+    /* Clear old samples and any partly received sentence before enabling RX. */
     memset( &gps_data, 0, sizeof( gps_data ) );
     gps_line_index = 0;
     gps_data_received = false;
@@ -171,6 +187,7 @@ int GPS_Init( void )
 }
 
 /* Start GPS thread */
+/* Start one parser thread; a second start returns -EALREADY. */
 int GPS_StartThread( void )
 {
     if ( !gps_initialized ) {
@@ -189,6 +206,7 @@ int GPS_StartThread( void )
 }
 
 /* Process received GPS data */
+/* Consume buffered bytes and assemble complete newline-terminated sentences. */
 int GPS_Read( struct GPS_Data *data )
 {
     if ( data == NULL ) {
@@ -197,11 +215,13 @@ int GPS_Read( struct GPS_Data *data )
 
     uint8_t c;
 
+    /* Read one byte at a time until the interrupt's buffer is empty. */
     while ( ring_buf_get( &gps_rx_buffer, &c, 1 ) == 1 ) {
         if ( c == '\n' ) {
             gps_line[ gps_line_index ] = '\0';
 
             if ( gps_line_index > 0 ) {
+                /* Parsing replaces commas, so work on a separate copy. */
                 char line_copy[ GPS_LINE_SIZE ];
                 memcpy( line_copy, gps_line, gps_line_index + 1 );
 
@@ -209,6 +229,7 @@ int GPS_Read( struct GPS_Data *data )
 
                 if ( GPS_ParseGGA( line_copy, &parsed_data ) == 0 ) {
                     k_mutex_lock( &gps_data_mutex, K_FOREVER );
+                    /* A new ID lets GPS_Processing ignore repeated copies of one sentence. */
                     parsed_data.update_id = ++gps_update_counter;
                     gps_data = parsed_data;
                     gps_data_received = true;
@@ -223,6 +244,7 @@ int GPS_Read( struct GPS_Data *data )
                 gps_line[ gps_line_index++ ] = ( char )c;
             }
             else {
+                /* Discard an overlong line instead of writing beyond the array. */
                 gps_line_index = 0;
             }
         }
@@ -231,6 +253,11 @@ int GPS_Read( struct GPS_Data *data )
     return GPS_GetData( data );
 }
 
+/*
+ * Copy the latest parsed sentence. -EAGAIN means none has arrived yet.
+ * A sentence without a fix still returns 0; check data->fix separately.
+ * This getter does not yet check how old the stored sentence is.
+ */
 /* Get latest GPS data */
 int GPS_GetData( struct GPS_Data *data )
 {

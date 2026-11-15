@@ -1,3 +1,4 @@
+/* Decide the tracker state from readings, errors and confirmation times. */
 #include "Management/Drone_Status.h"
 
 #include <math.h>
@@ -16,10 +17,12 @@
 #define IDLE_CONFIRM_MS         3000
 #define RECOVERY_CONFIRM_MS     2000
 
+/* Static values remember the decision and its timer between function calls. */
 static enum Drone_State current_state;
 static enum Drone_State pending_state;
 static int64_t pending_since_ms;
 
+/* Start in IDLE with no pending transition. Call once at startup. */
 void Drone_Status_Init(void)
 {
     current_state = DRONE_IDLE;
@@ -27,6 +30,10 @@ void Drone_Status_Init(void)
     pending_since_ms = 0;
 }
 
+/*
+ * ret values are sensor return codes: 0 means success, negative means an error.
+ * now_ms is system uptime, not GPS UTC time. This function does not read hardware.
+ */
 void Drone_Status_Update(
     const struct IMU_Data *imu,
     int imu_ret,
@@ -47,6 +54,7 @@ void Drone_Status_Update(
         th_ret != 0;
 
     /* Reject invalid IMU numbers before using them in calculations. */
+    /* isfinite rejects NaN and infinity, which cannot be used as valid readings. */
     if (!sensor_problem) {
         if (!isfinite(imu->accel_x) ||
             !isfinite(imu->accel_y) ||
@@ -63,6 +71,7 @@ void Drone_Status_Update(
         requested_state = DRONE_PROBLEM;
     }
     else {
+        /* Magnitude combines the three axes without depending on their signs. */
         float acceleration = sqrtf(
             imu->accel_x * imu->accel_x +
             imu->accel_y * imu->accel_y +
@@ -75,6 +84,10 @@ void Drone_Status_Update(
             imu->gyro_z * imu->gyro_z
         );
 
+        /*
+         * At rest, acceleration magnitude stays close to gravity, not zero.
+         * This is a motion-based flight estimate, not proof of actual flight.
+         */
         /* At rest, acceleration magnitude stays close to gravity. */
         bool moving =
             fabsf(acceleration - GRAVITY_MS2) > MOVEMENT_ACCEL_MS2 ||
@@ -89,6 +102,7 @@ void Drone_Status_Update(
         pending_since_ms = now_ms;
     }
 
+    /* No transition is needed if the confirmed state already matches. */
     if (requested_state == current_state) {
         return;
     }
@@ -117,11 +131,13 @@ void Drone_Status_Update(
     }
 }
 
+/* The mode loop and reports use this enum to select a colour or state field. */
 enum Drone_State Drone_Status_Get(void)
 {
     return current_state;
 }
 
+/* Convert the state to readable text for TEST/NORMAL reports. */
 const char *Drone_Status_GetName(void)
 {
     switch (current_state) {

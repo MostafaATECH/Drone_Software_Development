@@ -1,9 +1,11 @@
+/* Read the light sensor voltage through the ADC configured in the overlay. */
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/adc.h>
 #include <errno.h>
 
 #include "Drone_Hardware/LDR.h"
 
+/* A 12-bit ADC represents voltage using counts from 0 to 4095. */
 #define ADC_MAX_VALUE 4095.0f
 #define LDR_NODE DT_PATH(zephyr_user)
 
@@ -13,6 +15,7 @@ static const struct adc_dt_spec ldr_adc =
 static int dark_value = -1;
 static int bright_value = -1;
 
+/* Check the ADC and configure its channel once during startup. */
 int LDR_Init(void)
 {
     if (!adc_is_ready_dt(&ldr_adc))
@@ -23,12 +26,14 @@ int LDR_Init(void)
     return adc_channel_setup_dt(&ldr_adc);
 }
 
+/* Store measured endpoints. The current percentage formula does not use them yet. */
 void LDR_SetCalibration(int dark_raw, int bright_raw)
 {
     dark_value = dark_raw;
     bright_value = bright_raw;
 }
 
+/* Return the raw ADC count, voltage in mV, and the current light percentage. */
 int LDR_Read(struct LDR_Data *data)
 {
     if (data == NULL)
@@ -38,6 +43,7 @@ int LDR_Read(struct LDR_Data *data)
 
     int16_t raw_value;
 
+    /* Tell the ADC where to put this single conversion result. */
     struct adc_sequence sequence = {
         .buffer = &raw_value,
         .buffer_size = sizeof(raw_value),
@@ -61,6 +67,7 @@ int LDR_Read(struct LDR_Data *data)
 
     data->raw = raw_value;
 
+    /* Voltage conversion changes this variable, so keep the raw count separately. */
     int32_t millivolts = raw_value;
 
     ret = adc_raw_to_millivolts_dt(
@@ -69,9 +76,14 @@ int LDR_Read(struct LDR_Data *data)
 
     data->millivolts = (ret == 0) ? millivolts : -1;
 
+    /*
+     * This assumes brighter light gives a lower ADC count with our wiring.
+     * It maps the full ADC range, not the measured dark/bright endpoints yet.
+     */
     float percentage =
         ((ADC_MAX_VALUE - (float)raw_value) / ADC_MAX_VALUE) * 100.0f;
 
+    /* Keep the reported result inside the 0-100 percent range. */
     if (percentage < 0.0f)
     {
         percentage = 0.0f;

@@ -1,4 +1,8 @@
 
+/*
+ * Application entry point: initialize hardware once, then run the mode loop.
+ * Sensor threads collect data while Modes decides when and how to report it.
+ */
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
@@ -18,6 +22,7 @@
 
 #include "Output/RGB_LED.h"
 
+/* Startup messages are allowed here because the application starts in TEST. */
 int main(void)
 {
     printk("\n");
@@ -68,6 +73,7 @@ int main(void)
     }
 
     /* Initialize and Calibrate IMU */
+    /* Calibrate before starting the IMU thread so the bias stays consistent. */
     int imu_ret = IMU_Init();
 
     if (imu_ret == 0)
@@ -130,14 +136,20 @@ int main(void)
         printk("B1 initialization failed: %d; remaining in TEST\n", modes_ret);
     }
 
+    /*
+     * A smaller Zephyr priority number has higher priority.
+     * Main uses 10, so sensor threads at 5 can interrupt serial printing.
+     */
     /* Let the sensor threads run while a long text report is printing. */
     k_thread_priority_set(k_current_get(), 10);
 
     while (1)
     {
 
+        /* Hardware setup is not repeated when B1 changes the operating mode. */
         /* Modes_Run chooses the next deadline and keeps B1 responsive. */
         int64_t wake_ms = Modes_Run();
+        /* Sleep until that uptime, giving the CPU to other ready threads. */
         k_sleep(K_TIMEOUT_ABS_MS(wake_ms));
     }
 

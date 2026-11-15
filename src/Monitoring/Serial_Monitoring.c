@@ -1,3 +1,4 @@
+/* Human-readable reports for TEST and NORMAL; not used by SIMU. */
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
@@ -13,9 +14,11 @@
 
 #include "Monitoring/Serial_Monitoring.h"
 
+/* Print one report. Modes chooses the interval and updates data separately. */
 void Serial_Monitoring_Run(void)
 {
     struct Modes_Data readings;
+    /* Take one copy instead of triggering more physical sensor measurements. */
     Modes_GetData(&readings);
     struct GPS_Data gps = readings.gps;
     struct IMU_Data imu = readings.imu;
@@ -34,6 +37,7 @@ void Serial_Monitoring_Run(void)
     printk("====================================\n");
 
     if ( readings.gps_ret == 0 ) {
+        /* Receiving GPS sentences does not necessarily mean a position fix exists. */
         if (gps.fix) {
             printk("  STATUS:       FIX ACQUIRED\n\n");
             printk("  LATITUDE:     %.6f deg\n", gps.latitude);
@@ -79,6 +83,7 @@ void Serial_Monitoring_Run(void)
     }
 
     /* IMU */
+    /* Only use a sensor's values as valid when its latest return code is zero. */
     if (readings.imu_ret == 0) {
 
         printk("\n[IMU]\n");
@@ -129,6 +134,7 @@ void Serial_Monitoring_Run(void)
     }
 
     /* Temperature and humidity */
+    /* Temperature is in Celsius; humidity is relative humidity in percent. */
     if (readings.th_ret == 0) {
 
         printk("\n[ENVIRONMENT]\n");

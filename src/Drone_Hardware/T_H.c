@@ -1,3 +1,4 @@
+/* Read temperature and relative humidity using the Si7021 sensor driver. */
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
 #include <errno.h>
@@ -9,6 +10,7 @@
 static const struct device *th_dev =
     DEVICE_DT_GET(TH_NODE);
 
+/* Check driver readiness. A successful measurement is checked separately in TH_Read. */
 int TH_Init(void)
 {
     if (!device_is_ready(th_dev)) {
@@ -18,18 +20,21 @@ int TH_Init(void)
     return 0;
 }
 
+/* Fill the caller's structure; return 0 on success or a negative error code. */
 int TH_Read(struct TH_Data *data)
 {
     if (data == NULL) {
         return -EINVAL;
     }
 
+    /* Ask the driver to take a new measurement before getting its channels. */
     int ret = sensor_sample_fetch(th_dev);
 
     if (ret < 0) {
         return ret;
     }
 
+    /* sensor_value holds a whole-number part and a fractional part. */
     struct sensor_value temperature;
     struct sensor_value humidity;
 
@@ -53,6 +58,7 @@ int TH_Read(struct TH_Data *data)
         return ret;
     }
 
+    /* Store Celsius and percent RH only after both channel reads succeeded. */
     data->temperature =
         sensor_value_to_double(&temperature);
 
