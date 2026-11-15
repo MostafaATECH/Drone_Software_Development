@@ -26,6 +26,7 @@ RING_BUF_DECLARE( gps_rx_buffer, GPS_BUFFER_SIZE );
 
 static char gps_line[ GPS_LINE_SIZE ];
 static size_t gps_line_index = 0;
+static uint32_t gps_update_counter = 0;
 
 /* Shared GPS data */
 static struct GPS_Data gps_data;
@@ -54,8 +55,8 @@ static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 }
 
 /* Coordinate conversion to degrees and minutes*/
-static double GPS_ConvertCoordinate( const char *coordinate, const char *direction)
-{
+static double GPS_ConvertCoordinate( const char *coordinate, const char *direction){
+
     if ( coordinate == NULL || direction == NULL || coordinate[ 0 ] == '\0' ) {
         return 0.0;
     }
@@ -154,6 +155,7 @@ int GPS_Init( void )
     memset( &gps_data, 0, sizeof( gps_data ) );
     gps_line_index = 0;
     gps_data_received = false;
+    gps_update_counter = 0;
     ring_buf_reset( &gps_rx_buffer );
 
     int ret = uart_irq_callback_user_data_set( gps_uart, GPS_UART_Callback, NULL );
@@ -207,6 +209,7 @@ int GPS_Read( struct GPS_Data *data )
 
                 if ( GPS_ParseGGA( line_copy, &parsed_data ) == 0 ) {
                     k_mutex_lock( &gps_data_mutex, K_FOREVER );
+                    parsed_data.update_id = ++gps_update_counter;
                     gps_data = parsed_data;
                     gps_data_received = true;
                     k_mutex_unlock( &gps_data_mutex );

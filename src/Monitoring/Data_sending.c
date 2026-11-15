@@ -7,6 +7,7 @@
 #include "Drone_Hardware/T_H.h"
 
 #include "Management/IMU_Processing.h"
+#include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
 
 #include "Monitoring/Data_sending.h"
@@ -29,6 +30,8 @@ void Data_Sending_Run(void)
     int gps_ret;
     int imu_ret;
     int ldr_ret;
+    int gps_processing_ret;
+    int position_ret;
 
     static uint16_t sequence = 0;
 
@@ -52,13 +55,31 @@ void Data_Sending_Run(void)
         data.altitude = 0.0;     // ALT
     }
 
-    data.x = 0.0f; // X
-    data.y = 0.0f; // Y
-    data.z = 0.0f; // Z
+    /* Update the position only when a new GPS fix has arrived. */
+    gps_processing_ret = GPS_Processing_Update();
+    ARG_UNUSED(gps_processing_ret);
 
-    data.vx = 0.0f; // VX
-    data.vy = 0.0f; // VY
-    data.vz = 0.0f; // VZ
+    struct GPS_ProcessedData gps_processed = {0};
+
+    position_ret = GPS_Processing_GetData(&gps_processed);
+
+    if (position_ret == 0) {
+        data.x = gps_processed.x; // X
+        data.y = gps_processed.y; // Y
+        data.z = gps_processed.z; // Z
+
+        data.vx = gps_processed.vx; // VX
+        data.vy = gps_processed.vy; // VY
+        data.vz = gps_processed.vz; // VZ
+    }else {
+        data.x = 0.0f;
+        data.y = 0.0f;
+        data.z = 0.0f;
+
+        data.vx = 0.0f;
+        data.vy = 0.0f;
+        data.vz = 0.0f;
+    }
 
     imu_ret = IMU_Processing_GetData(&imu);
     if (imu_ret == 0){

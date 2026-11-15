@@ -1,3 +1,4 @@
+
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
@@ -7,6 +8,7 @@
 #include "Drone_Hardware/T_H.h"
 
 #include "Management/IMU_Processing.h"
+#include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
 
 #include "Monitoring/Serial_Monitoring.h"
@@ -25,6 +27,18 @@ int main(void)
     if (gps_ret == 0)
     {
         printk("GPS initialized successfully\n");
+
+        /* Initialize GPS position and velocity processing */
+        int gps_processing_ret = GPS_Processing_Init();
+
+        if (gps_processing_ret == 0)
+        {
+            printk("GPS processing initialized successfully\n");
+        }
+        else
+        {
+            printk("GPS processing initialization failed: %d\n", gps_processing_ret);
+        }
 
         /* Start GPS acquisition thread */
         int thread_ret = GPS_StartThread();
@@ -45,12 +59,15 @@ int main(void)
 
     /* Initialize and Calibrate IMU */
     int imu_ret = IMU_Init();
+
     if (imu_ret == 0)
     {
         printk("IMU initialized successfully\n");
         printk("Keep the IMU still during calibration\n");
         k_sleep(K_SECONDS(1));
+
         imu_ret = IMU_Calibrate();
+
         if (imu_ret == 0)
         {
             printk("IMU calibrated successfully\n");
@@ -98,15 +115,13 @@ int main(void)
 
     printk("\nHardware initialization completed.\n");
 
-    /* TEST MODE: Read sensors every 2 seconds */
-
+    /* Main telemetry loop */
     while (1)
     {
-
-        //Serial_Monitoring_Run();
+        // Serial_Monitoring_Run();
         Data_Sending_Run();
 
-        k_sleep( K_MSEC(100) );
+        k_sleep(K_MSEC(100));
     }
 
     return 0;

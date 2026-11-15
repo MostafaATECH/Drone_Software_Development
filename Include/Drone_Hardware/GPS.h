@@ -2,6 +2,7 @@
 #define GPS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* GPS data structure */
 struct GPS_Data {
@@ -15,6 +16,8 @@ struct GPS_Data {
     int hours;
     int minutes;
     int seconds;
+
+    uint32_t update_id; /* Increases whenever a new GGA sentence is parsed, so we dont calculate velocity for repeated reads */
 
     bool fix;
     bool valid;
