@@ -1,12 +1,17 @@
 #ifndef MEAN_DATA_ANALYSIS_H
 #define MEAN_DATA_ANALYSIS_H
 
+#include <stdbool.h>
+
 #include "Drone_Hardware/IMU.h"
 #include "Drone_Hardware/LDR.h"
 #include "Drone_Hardware/T_H.h"
 
 /* Start a new analysis window. */
 void Mean_Data_Analysis_Init(void);
+
+/* NORMAL starts a fresh window; other modes stop collection and printing. */
+void Mean_Data_Analysis_SetEnabled(bool enabled);
 
 /* Add one valid IMU sample to the calculations. */
 void Mean_Data_Analysis_AddIMU(const struct IMU_Data *imu);

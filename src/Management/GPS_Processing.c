@@ -66,12 +66,13 @@ int GPS_Processing_Update(void)
     struct GPS_Data gps = {0};
     int ret = GPS_GetData(&gps);
 
-    if (ret < 0) {
-        return ret;
-    }
-
-    if (!gps.valid || !gps.fix) {
-        return -ENODATA;
+    if (ret < 0 || !gps.valid || !gps.fix) {
+        /* Keep the origin, but do not present old values as a valid fix. */
+        k_mutex_lock(&gps_processing_mutex, K_FOREVER);
+        latest_gps_data.valid = false;
+        last_sample_time_ms = 0;
+        k_mutex_unlock(&gps_processing_mutex);
+        return ret < 0 ? ret : -ENODATA;
     }
 
     k_mutex_lock(&gps_processing_mutex, K_FOREVER);
@@ -143,7 +144,8 @@ int GPS_Processing_Update(void)
         current_sample_time_ms - last_sample_time_ms;
 
     /* Calculate velocity using the difference between GPS positions. */
-    if (elapsed_time_ms > 0) {
+    /* The first sample after a fix loss only restarts the velocity timing. */
+    if (last_sample_time_ms != 0 && elapsed_time_ms > 0) {
 
         float elapsed_seconds =
             (float)elapsed_time_ms / 1000.0f;

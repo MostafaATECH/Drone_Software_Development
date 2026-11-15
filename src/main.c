@@ -10,9 +10,13 @@
 #include "Management/IMU_Processing.h"
 #include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "Management/Drone_Status.h"
+#include "Management/Modes.h"
 
 #include "Monitoring/Serial_Monitoring.h"
 #include "Monitoring/Data_sending.h"
+
+#include "Output/RGB_LED.h"
 
 int main(void)
 {
@@ -20,6 +24,12 @@ int main(void)
     printk("Starting Drone Tracking System...\n");
 
     Mean_Data_Analysis_Init();
+    Drone_Status_Init();
+
+    /* Start in TEST mode; the common-anode LED shows blue. */
+    if (RGB_LED_Init() == 0) {
+        RGB_LED_SetColor(RGB_BLUE);
+    }
 
     /* Initialize GPS hardware */
     int gps_ret = GPS_Init();
@@ -115,13 +125,20 @@ int main(void)
 
     printk("\nHardware initialization completed.\n");
 
-    /* Main telemetry loop */
+    int modes_ret = Modes_Init();
+    if (modes_ret != 0) {
+        printk("B1 initialization failed: %d; remaining in TEST\n", modes_ret);
+    }
+
+    /* Let the sensor threads run while a long text report is printing. */
+    k_thread_priority_set(k_current_get(), 10);
+
     while (1)
     {
-        // Serial_Monitoring_Run();
-        Data_Sending_Run();
 
-        k_sleep(K_MSEC(100));
+        /* Modes_Run chooses the next deadline and keeps B1 responsive. */
+        int64_t wake_ms = Modes_Run();
+        k_sleep(K_TIMEOUT_ABS_MS(wake_ms));
     }
 
     return 0;

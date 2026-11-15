@@ -28,6 +28,10 @@ static struct Value_Statistics angular_velocity_statistics;
 /* Starting time of the current analysis window. */
 static int64_t analysis_start_ms;
 
+static bool analysis_enabled;
+static bool result_ready;
+static struct Value_Statistics finished_results[5];
+
 /* The IMU and serial threads share these values. */
 K_MUTEX_DEFINE(mean_data_mutex);
 
@@ -48,6 +52,29 @@ static void Mean_Data_ResetAll(void)
     Mean_Data_ResetValue(&humidity_statistics);
     Mean_Data_ResetValue(&acceleration_statistics);
     Mean_Data_ResetValue(&angular_velocity_statistics);
+}
+
+/* Called with the mutex locked, before adding a sample to its window. */
+static void Mean_Data_CloseWindowIfReady(void)
+{
+    int64_t now_ms = k_uptime_get();
+    if (now_ms - analysis_start_ms < ANALYSIS_WINDOW_MS) {
+        return;
+    }
+
+    finished_results[0] = light_statistics;
+    finished_results[1] = temperature_statistics;
+    finished_results[2] = humidity_statistics;
+    finished_results[3] = acceleration_statistics;
+    finished_results[4] = angular_velocity_statistics;
+    result_ready = true;
+    Mean_Data_ResetAll();
+    analysis_start_ms += ANALYSIS_WINDOW_MS;
+
+    /* Do not include a long interruption in the next window. */
+    if (now_ms - analysis_start_ms >= ANALYSIS_WINDOW_MS) {
+        analysis_start_ms = now_ms;
+    }
 }
 
 /* Add one value to its sum, minimum and maximum. */
@@ -108,7 +135,19 @@ void Mean_Data_Analysis_Init(void)
 
     Mean_Data_ResetAll();
     analysis_start_ms = k_uptime_get();
+    analysis_enabled = false;
+    result_ready = false;
 
+    k_mutex_unlock(&mean_data_mutex);
+}
+
+void Mean_Data_Analysis_SetEnabled(bool enabled)
+{
+    k_mutex_lock(&mean_data_mutex, K_FOREVER);
+    Mean_Data_ResetAll();
+    analysis_start_ms = k_uptime_get();
+    result_ready = false;
+    analysis_enabled = enabled;
     k_mutex_unlock(&mean_data_mutex);
 }
 
@@ -140,6 +179,12 @@ void Mean_Data_Analysis_AddIMU(const struct IMU_Data *imu)
 
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
 
+    if (!analysis_enabled) {
+        k_mutex_unlock(&mean_data_mutex);
+        return;
+    }
+    Mean_Data_CloseWindowIfReady();
+
     Mean_Data_AddValue(
         &acceleration_statistics,
         acceleration_magnitude
@@ -167,6 +212,12 @@ void Mean_Data_Analysis_AddLight(const struct LDR_Data *ldr)
 
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
 
+    if (!analysis_enabled) {
+        k_mutex_unlock(&mean_data_mutex);
+        return;
+    }
+    Mean_Data_CloseWindowIfReady();
+
     Mean_Data_AddValue(
         &light_statistics,
         ldr->light_percentage
@@ -183,6 +234,12 @@ void Mean_Data_Analysis_AddEnvironment(
     }
 
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
+
+    if (!analysis_enabled) {
+        k_mutex_unlock(&mean_data_mutex);
+        return;
+    }
+    Mean_Data_CloseWindowIfReady();
 
     Mean_Data_AddValue(
         &temperature_statistics,
@@ -205,12 +262,14 @@ void Mean_Data_Analysis_PrintIfReady(void)
     struct Value_Statistics acceleration_result;
     struct Value_Statistics angular_velocity_result;
 
-    int64_t current_time_ms = k_uptime_get();
-
     k_mutex_lock(&mean_data_mutex, K_FOREVER);
 
-    if ((current_time_ms - analysis_start_ms) <
-        ANALYSIS_WINDOW_MS) {
+    if (!analysis_enabled) {
+        k_mutex_unlock(&mean_data_mutex);
+        return;
+    }
+    Mean_Data_CloseWindowIfReady();
+    if (!result_ready) {
         k_mutex_unlock(&mean_data_mutex);
         return;
     }
@@ -219,14 +278,12 @@ void Mean_Data_Analysis_PrintIfReady(void)
      * Copy the finished results before starting
      * the next 30-second window.
      */
-    light_result = light_statistics;
-    temperature_result = temperature_statistics;
-    humidity_result = humidity_statistics;
-    acceleration_result = acceleration_statistics;
-    angular_velocity_result = angular_velocity_statistics;
-
-    Mean_Data_ResetAll();
-    analysis_start_ms = current_time_ms;
+    light_result = finished_results[0];
+    temperature_result = finished_results[1];
+    humidity_result = finished_results[2];
+    acceleration_result = finished_results[3];
+    angular_velocity_result = finished_results[4];
+    result_ready = false;
 
     k_mutex_unlock(&mean_data_mutex);
 

@@ -8,15 +8,23 @@
 
 #include "Management/IMU_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "Management/Drone_Status.h"
+#include "Management/Modes.h"
 
 #include "Monitoring/Serial_Monitoring.h"
 
 void Serial_Monitoring_Run(void)
 {
-    struct GPS_Data gps;
-    struct IMU_Data imu;
-    struct LDR_Data ldr;
-    struct TH_Data th;
+    struct Modes_Data readings;
+    Modes_GetData(&readings);
+    struct GPS_Data gps = readings.gps;
+    struct IMU_Data imu = readings.imu;
+    struct LDR_Data ldr = readings.ldr;
+    struct TH_Data th = readings.th;
+
+    printk("\nMode: %s | Drone status: %s\n",
+           Modes_Get() == MODE_TEST ? "TEST" : "NORMAL",
+           Drone_Status_GetName());
 
     /* GPS */
        
@@ -25,7 +33,7 @@ void Serial_Monitoring_Run(void)
     printk("             GPS STATUS\n");
     printk("====================================\n");
 
-    if ( GPS_GetData( &gps ) == 0 ) {
+    if ( readings.gps_ret == 0 ) {
         if (gps.fix) {
             printk("  STATUS:       FIX ACQUIRED\n\n");
             printk("  LATITUDE:     %.6f deg\n", gps.latitude);
@@ -57,8 +65,21 @@ void Serial_Monitoring_Run(void)
 
     printk("====================================\n");
 
+    /* Show the same processed GPS values that SIMU sends. */
+    if (readings.gps_ret == 0 && gps.fix && readings.position_ret == 0) {
+        struct GPS_ProcessedData position = readings.gps_processed;
+        printk("Local position (m), X East / Y North / Z Up:\n");
+        printk("X: %.2f Y: %.2f Z: %.2f\n",
+               (double)position.x, (double)position.y, (double)position.z);
+        printk("Velocity (m/s): VX: %.2f VY: %.2f VZ: %.2f\n",
+               (double)position.vx, (double)position.vy, (double)position.vz);
+    }
+    else {
+        printk("Local position/velocity: waiting for a valid GPS fix\n");
+    }
+
     /* IMU */
-    if (IMU_Processing_GetData(&imu) == 0) {
+    if (readings.imu_ret == 0) {
 
         printk("\n[IMU]\n");
 
@@ -88,7 +109,7 @@ void Serial_Monitoring_Run(void)
     }
 
     /* LDR */
-    if (LDR_Read(&ldr) == 0) {
+    if (readings.ldr_ret == 0) {
 
         printk("\n[LDR]\n");
 
@@ -98,7 +119,6 @@ void Serial_Monitoring_Run(void)
         if (ldr.light_percentage >= 0.0f) {
             printk("Light: %.1f %%\n", (double)ldr.light_percentage);
 
-            Mean_Data_Analysis_AddLight(&ldr);
         }
         else {
             printk("Light: Not calibrated\n");
@@ -109,7 +129,7 @@ void Serial_Monitoring_Run(void)
     }
 
     /* Temperature and humidity */
-    if (TH_Read(&th) == 0) {
+    if (readings.th_ret == 0) {
 
         printk("\n[ENVIRONMENT]\n");
 
@@ -119,13 +139,11 @@ void Serial_Monitoring_Run(void)
         printk("Humidity: %.2f %%\n",
                (double)th.humidity);
 
-        Mean_Data_Analysis_AddEnvironment(&th);
     }
     else {
         printk("[ENVIRONMENT] Reading error\n");
     }
 
-    Mean_Data_Analysis_PrintIfReady();
 
     printk("\n====================================\n");
 }

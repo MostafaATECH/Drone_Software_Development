@@ -9,10 +9,13 @@
 #include "Management/IMU_Processing.h"
 #include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "Management/Drone_Status.h"
+#include "Management/Modes.h"
 
 #include "Monitoring/Data_sending.h"
 
-#define TH_READ_INTERVAL_MS 2000
+#include <string.h>
+#include <zephyr/drivers/uart.h>
 
 // $SIMU1,SEQ,TMS,GF,SAT,LAT,LON,ALT,X,Y,Z,VX,VY,VZ,ROLL,PITCH,YAW,AX,AY,AZ,GX,GY,GZ,LIGHT,TEMP,HUM,STATE,FLAGS*CS\r\n
 // $SIMU1 ddddd dddddddddd  d   dd   sDD.dddddd sDDD.dddddd sIIIII.d sIIII.dd sIIII.dd sIIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd DDD.d  sDDD.d DDD.d Fixed enum  HHHH   HH  \r\n
@@ -21,25 +24,23 @@
 void Data_Sending_Run(void)
 {
     SIMU_Data data = {0};
-    struct GPS_Data gps = {0};
-    struct IMU_Data imu = {0};
-    struct LDR_Data ldr = {0};
-    static struct TH_Data th = {0};
-    static int th_ret;
-    static int64_t last_th_read_ms = -TH_READ_INTERVAL_MS;
-    int gps_ret;
-    int imu_ret;
-    int ldr_ret;
-    int gps_processing_ret;
-    int position_ret;
+    /* Acquisition runs separately; this function only formats a report. */
+    struct Modes_Data readings;
+    Modes_GetData(&readings);
+    struct GPS_Data gps = readings.gps;
+    struct IMU_Data imu = readings.imu;
+    struct LDR_Data ldr = readings.ldr;
+    struct TH_Data th = readings.th;
+    int gps_ret = readings.gps_ret;
+    int imu_ret = readings.imu_ret;
+    int ldr_ret = readings.ldr_ret;
+    int th_ret = readings.th_ret;
 
     static uint16_t sequence = 0;
 
     data.sequence = sequence++; // SEQ, dont need to check for overflow, it will wrap around automatically UINT16 = 65535
 
     data.timestamp = k_uptime_get_32(); // TMS
-
-    gps_ret = GPS_GetData( &gps );
 
     if ( gps_ret == 0 ) {
         data.gps_fix = gps.fix;           // GF
@@ -55,15 +56,11 @@ void Data_Sending_Run(void)
         data.altitude = 0.0;     // ALT
     }
 
-    /* Update the position only when a new GPS fix has arrived. */
-    gps_processing_ret = GPS_Processing_Update();
-    ARG_UNUSED(gps_processing_ret);
+    /* Modes updates GPS processing even when we are not sending frames. */
+    struct GPS_ProcessedData gps_processed = readings.gps_processed;
+    int position_ret = readings.position_ret;
 
-    struct GPS_ProcessedData gps_processed = {0};
-
-    position_ret = GPS_Processing_GetData(&gps_processed);
-
-    if (position_ret == 0) {
+    if (gps_ret == 0 && gps.fix && position_ret == 0) {
         data.x = gps_processed.x; // X
         data.y = gps_processed.y; // Y
         data.z = gps_processed.z; // Z
@@ -81,7 +78,6 @@ void Data_Sending_Run(void)
         data.vz = 0.0f;
     }
 
-    imu_ret = IMU_Processing_GetData(&imu);
     if (imu_ret == 0){
         data.roll = imu.roll; // ROLL
         data.pitch = imu.pitch; // PITCH
@@ -108,41 +104,43 @@ void Data_Sending_Run(void)
         data.gz = 0.0f; // GZ
     }
 
-    ldr_ret = LDR_Read( &ldr );
     if ( ldr_ret == 0 ) {
         data.light = ldr.light_percentage; // LIGHT
-    }
-
-    int64_t current_time_ms = k_uptime_get();
-
-    if ( current_time_ms - last_th_read_ms >= TH_READ_INTERVAL_MS ) {
-        last_th_read_ms = current_time_ms;
-        th_ret = TH_Read( &th );
     }
 
     data.temperature = th.temperature; // TEMP
     data.humidity = th.humidity;       // HUM
 
-    data.state[0] = 'I';   //IDLE____ 
-    data.state[1] = 'D';   //FLYING__
-    data.state[2] = 'L';   //PROBLEM_
-    data.state[3] = 'E';   //Table 4 .PDF
-    data.state[4] = '_';
-    data.state[5] = '_';
-    data.state[6] = '_';
-    data.state[7] = '_';
-    data.state[8] = '\0';
+    switch (Drone_Status_Get()) {
+    case DRONE_FLYING:
+        strcpy(data.state, "FLYING__");
+        break;
 
-    data.flags = CalculateFlags( gps_ret, imu_ret, ldr_ret, th_ret, data.gps_fix ); // FLAGS
+    case DRONE_PROBLEM:
+        strcpy(data.state, "PROBLEM_");
+        break;
+
+    default:
+        strcpy(data.state, "IDLE____");
+        break;
+    }
+
+    /* The GPS flag also covers unavailable local position/velocity data. */
+    int frame_gps_ret = gps_ret != 0 ? gps_ret : position_ret;
+    data.flags = CalculateFlags( frame_gps_ret, imu_ret, ldr_ret, th_ret, data.gps_fix ); // FLAGS
 
     char frame[222];
 
     int frame_length = CreateFrame( &data, frame, sizeof(frame) );
 
     if ( frame_length == 221 ) {
-        printk( "%s", frame );  //Print the frame to the COM port
-    } else {
-        printk( "Error creating SIMU frame\n" );
+        /* Raw UART preserves exactly one CRLF; printk adds another CR. */
+        const struct device *console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+        if (device_is_ready(console)) {
+            for (int i = 0; i < frame_length; i++) {
+                uart_poll_out(console, frame[i]);
+            }
+        }
     }  
 }
 

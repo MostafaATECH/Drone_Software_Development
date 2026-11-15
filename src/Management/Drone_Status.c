@@ -1,0 +1,137 @@
+#include "Management/Drone_Status.h"
+
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <errno.h>
+
+/* These limits are starting values and can be adjusted after testing. */
+#define GRAVITY_MS2             9.80665f
+#define MOVEMENT_ACCEL_MS2      1.5f
+#define MOVEMENT_GYRO_DPS       5.0f
+
+/* A condition must continue for this long before the state changes. */
+#define PROBLEM_CONFIRM_MS      2000
+#define FLYING_CONFIRM_MS       1000
+#define IDLE_CONFIRM_MS         3000
+#define RECOVERY_CONFIRM_MS     2000
+
+static enum Drone_State current_state;
+static enum Drone_State pending_state;
+static int64_t pending_since_ms;
+
+void Drone_Status_Init(void)
+{
+    current_state = DRONE_IDLE;
+    pending_state = DRONE_IDLE;
+    pending_since_ms = 0;
+}
+
+void Drone_Status_Update(
+    const struct IMU_Data *imu,
+    int imu_ret,
+    int gps_ret,
+    int ldr_ret,
+    int th_ret,
+    int64_t now_ms)
+{
+    enum Drone_State requested_state;
+
+    /* A brief read error will not change the state immediately. */
+    bool sensor_problem =
+        imu_ret != 0 ||
+        imu == NULL ||
+        /* Waiting for GPS data is not evidence of a hardware failure. */
+        (gps_ret != 0 && gps_ret != -EAGAIN) ||
+        ldr_ret != 0 ||
+        th_ret != 0;
+
+    /* Reject invalid IMU numbers before using them in calculations. */
+    if (!sensor_problem) {
+        if (!isfinite(imu->accel_x) ||
+            !isfinite(imu->accel_y) ||
+            !isfinite(imu->accel_z) ||
+            !isfinite(imu->gyro_x) ||
+            !isfinite(imu->gyro_y) ||
+            !isfinite(imu->gyro_z)) {
+            sensor_problem = true;
+        }
+    }
+
+    /* PROBLEM is checked first because it has the highest priority. */
+    if (sensor_problem) {
+        requested_state = DRONE_PROBLEM;
+    }
+    else {
+        float acceleration = sqrtf(
+            imu->accel_x * imu->accel_x +
+            imu->accel_y * imu->accel_y +
+            imu->accel_z * imu->accel_z
+        );
+
+        float rotation = sqrtf(
+            imu->gyro_x * imu->gyro_x +
+            imu->gyro_y * imu->gyro_y +
+            imu->gyro_z * imu->gyro_z
+        );
+
+        /* At rest, acceleration magnitude stays close to gravity. */
+        bool moving =
+            fabsf(acceleration - GRAVITY_MS2) > MOVEMENT_ACCEL_MS2 ||
+            rotation > MOVEMENT_GYRO_DPS;
+
+        requested_state = moving ? DRONE_FLYING : DRONE_IDLE;
+    }
+
+    /* Start a new confirmation timer when the condition changes. */
+    if (requested_state != pending_state) {
+        pending_state = requested_state;
+        pending_since_ms = now_ms;
+    }
+
+    if (requested_state == current_state) {
+        return;
+    }
+
+    int confirmation_ms;
+
+    if (requested_state == DRONE_PROBLEM) {
+        confirmation_ms = PROBLEM_CONFIRM_MS;
+    }
+    else if (requested_state == DRONE_FLYING) {
+        confirmation_ms = FLYING_CONFIRM_MS;
+    }
+    else {
+        confirmation_ms = IDLE_CONFIRM_MS;
+    }
+
+    /* Require stable valid readings before leaving PROBLEM. */
+    if (current_state == DRONE_PROBLEM &&
+        confirmation_ms < RECOVERY_CONFIRM_MS) {
+        confirmation_ms = RECOVERY_CONFIRM_MS;
+    }
+
+    /* This time check does not block the application. */
+    if (now_ms - pending_since_ms >= confirmation_ms) {
+        current_state = requested_state;
+    }
+}
+
+enum Drone_State Drone_Status_Get(void)
+{
+    return current_state;
+}
+
+const char *Drone_Status_GetName(void)
+{
+    switch (current_state) {
+    case DRONE_FLYING:
+        return "FLYING";
+
+    case DRONE_PROBLEM:
+        return "PROBLEM";
+
+    default:
+        return "IDLE";
+    }
+}

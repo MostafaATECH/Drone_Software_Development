@@ -11,12 +11,15 @@ target_sources(app PRIVATE
     src/Drone_Hardware/IMU.c
     src/Drone_Hardware/LDR.c
     src/Drone_Hardware/T_H.c
+    src/Management/Drone_Status.c
+    src/Management/Modes.c
     src/Management/IMU_Processing.c
     src/Management/GPS_Processing.c
     src/Management/Mean_Data_Analysis.c
 
     src/Monitoring/Serial_Monitoring.c
     src/Monitoring/Data_sending.c
+    src/Output/RGB_LED.c
 )
 
 # Directory containing header files
