@@ -11,6 +11,8 @@
 
 #include "Monitoring/Data_sending.h"
 
+#define TH_READ_INTERVAL_MS 2000
+
 // $SIMU1,SEQ,TMS,GF,SAT,LAT,LON,ALT,X,Y,Z,VX,VY,VZ,ROLL,PITCH,YAW,AX,AY,AZ,GX,GY,GZ,LIGHT,TEMP,HUM,STATE,FLAGS*CS\r\n
 // $SIMU1 ddddd dddddddddd  d   dd   sDD.dddddd sDDD.dddddd sIIIII.d sIIII.dd sIIII.dd sIIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd sIII.dd DDD.d  sDDD.d DDD.d Fixed enum  HHHH   HH  \r\n
 // $SIMU1 (Seq)   (TMS)    (GF)(SAT)   (LAT)      (LON)      (ALT)     (X)       (Y)      (Z)     (VX)   (VY)     (VZ)   (ROLL) (PITCH)  (YAW)   (AX)    (AY)    (AZ)     (GX)    (GY)   (GZ)  (LIGHT) (TEMP) (HUM) (STATE)    (FLAGS) CS  \r\n
@@ -21,11 +23,12 @@ void Data_Sending_Run(void)
     struct GPS_Data gps = {0};
     struct IMU_Data imu = {0};
     struct LDR_Data ldr = {0};
-    struct TH_Data th = {0};
+    static struct TH_Data th = {0};
+    static int th_ret;
+    static int64_t last_th_read_ms = -TH_READ_INTERVAL_MS;
     int gps_ret;
     int imu_ret;
     int ldr_ret;
-    int th_ret;
 
     static uint16_t sequence = 0;
 
@@ -89,11 +92,15 @@ void Data_Sending_Run(void)
         data.light = ldr.light_percentage; // LIGHT
     }
 
-    th_ret = TH_Read( &th );
-    if ( th_ret == 0 ) {
-        data.temperature = th.temperature; // TEMP
-        data.humidity = th.humidity;       // HUM
+    int64_t current_time_ms = k_uptime_get();
+
+    if ( current_time_ms - last_th_read_ms >= TH_READ_INTERVAL_MS ) {
+        last_th_read_ms = current_time_ms;
+        th_ret = TH_Read( &th );
     }
+
+    data.temperature = th.temperature; // TEMP
+    data.humidity = th.humidity;       // HUM
 
     data.state[0] = 'I';   //IDLE____ 
     data.state[1] = 'D';   //FLYING__

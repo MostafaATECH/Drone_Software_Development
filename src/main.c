@@ -48,7 +48,8 @@ int main(void)
     if (imu_ret == 0)
     {
         printk("IMU initialized successfully\n");
-
+        printk("Keep the IMU still during calibration\n");
+        k_sleep(K_SECONDS(1));
         imu_ret = IMU_Calibrate();
         if (imu_ret == 0)
         {
