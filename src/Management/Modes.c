@@ -15,12 +15,12 @@
 #include <errno.h>
 #include <stdbool.h>
 
-#define BUTTON_POLL_MS       20
-#define BUTTON_DEBOUNCE_MS   40
-#define SLOW_SENSOR_MS       2000
-#define TEST_REPORT_MS       2000
-#define NORMAL_REPORT_MS     5000
-#define SIMU_REPORT_MS       100
+#define BUTTON_POLL_MS       20 // I check B1 often enough to respond quickly while sleeping between checks.
+#define BUTTON_DEBOUNCE_MS   40 // I wait for a stable button level so contact bounce is not counted as extra presses.
+#define SLOW_SENSOR_MS       2000 // I read LDR and TH every two seconds, within the project's suggested slow-sensor interval.
+#define TEST_REPORT_MS       2000 // I print TEST diagnostics every two seconds, as required by the project.
+#define NORMAL_REPORT_MS     5000 // I print NORMAL telemetry every five seconds, as required by the project.
+#define SIMU_REPORT_MS       100 // I send simulator frames every 100 ms to meet the required 10 Hz rate.
 
 /* sw0 is the onboard B1 button from Zephyr's board definition. */
 static const struct gpio_dt_spec mode_button =
@@ -39,7 +39,7 @@ static int previous_color = -1;
 
 /* Only hold this lock while copying data, never during a slow sensor read. */
 K_MUTEX_DEFINE(sensor_data_mutex);
-K_THREAD_STACK_DEFINE(slow_sensor_stack, 1536);
+K_THREAD_STACK_DEFINE(slow_sensor_stack, 1536); // I reserve space for LDR/TH driver calls; I still need to measure stack use.
 static struct k_thread slow_sensor_thread;
 
 /* Read LDR and TH independently of how often the current mode prints reports. */
@@ -146,7 +146,7 @@ int Modes_Init(void)
     /* Acquisition starts once and continues through mode changes. */
     k_thread_create(&slow_sensor_thread, slow_sensor_stack,
                     K_THREAD_STACK_SIZEOF(slow_sensor_stack),
-                    Slow_Sensor_Thread, NULL, NULL, NULL, 5, 0, K_NO_WAIT);
+                    Slow_Sensor_Thread, NULL, NULL, NULL, 5, 0, K_NO_WAIT); // I use the other sensor threads' priority and start this thread immediately.
 
     if (!gpio_is_ready_dt(&mode_button)) {
         return -ENODEV;

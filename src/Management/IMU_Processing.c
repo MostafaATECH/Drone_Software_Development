@@ -8,11 +8,11 @@
 #include <stdbool.h>
 
 /* Change this value to select the IMU reading frequency. */
-#define IMU_SAMPLE_RATE_HZ 50U
-#define IMU_SAMPLE_PERIOD_MS (1000U / IMU_SAMPLE_RATE_HZ)
+#define IMU_SAMPLE_RATE_HZ 50U // I use the suggested 50 Hz rate to follow motion without reading continuously.
+#define IMU_SAMPLE_PERIOD_MS (1000U / IMU_SAMPLE_RATE_HZ) // I convert Hz to milliseconds; 50 Hz gives 20 ms, with integer division.
 
-#define IMU_THREAD_STACK_SIZE 1536
-#define IMU_THREAD_PRIORITY 5
+#define IMU_THREAD_STACK_SIZE 1536 // I reserve room for sensor calls and calculations; I still need to measure stack use.
+#define IMU_THREAD_PRIORITY 5 // I let IMU sampling run before the main thread's serial reporting at priority 10.
 
 /* Current angles start from zero. */
 static float roll_angle;

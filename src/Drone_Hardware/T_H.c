@@ -5,7 +5,7 @@
 
 #include "Drone_Hardware/T_H.h"
 
-#define TH_NODE DT_NODELABEL(si7021)
+#define TH_NODE DT_NODELABEL(si7021) // I select the temperature/humidity sensor declared as si7021 in the overlay.
 
 static const struct device *th_dev =
     DEVICE_DT_GET(TH_NODE);

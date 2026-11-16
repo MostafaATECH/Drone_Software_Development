@@ -8,8 +8,8 @@
 #include <stdint.h>
 
 /* The project requires statistics every 30 seconds. */
-#define ANALYSIS_WINDOW_SECONDS 30
-#define ANALYSIS_WINDOW_MS (ANALYSIS_WINDOW_SECONDS * 1000LL)
+#define ANALYSIS_WINDOW_SECONDS 30 // I collect one 30-second window because the project asks for statistics over this period.
+#define ANALYSIS_WINDOW_MS (ANALYSIS_WINDOW_SECONDS * 1000LL) // I convert the window to milliseconds to compare it with system uptime.
 
 /* Statistics for one measured value. */
 struct Value_Statistics {

@@ -12,11 +12,11 @@
 
 
 // IMU Unit conversion constants
-#define RAD_TO_DEG 57.2957795f
+#define RAD_TO_DEG 57.2957795f // I multiply by 180/pi to convert the driver's radians/s to degrees/s.
 
 // Calibration parameters 250 * 10 ms = 2.5s
-#define IMU_CALIBRATION_SAMPLES 250
-#define IMU_CALIBRATION_DELAY_MS 10
+#define IMU_CALIBRATION_SAMPLES 250 // I average 250 stationary samples to reduce noise in the gyro bias estimate.
+#define IMU_CALIBRATION_DELAY_MS 10 // I leave 10 ms between samples, so the sleeps alone take about 2.5 seconds.
 
 static const struct device *imu_device;
 

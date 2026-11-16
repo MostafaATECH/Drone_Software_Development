@@ -11,8 +11,8 @@
 #include <stdint.h>
 
 /* Mean Earth radius used for the local latitude/longitude conversion. */
-#define GPS_EARTH_RADIUS_M 6371000.0
-#define GPS_DEGREES_TO_RADIANS 0.017453292519943295
+#define GPS_EARTH_RADIUS_M 6371000.0 // I approximate Earth as a sphere to convert nearby GPS coordinate changes into metres.
+#define GPS_DEGREES_TO_RADIANS 0.017453292519943295 // I use pi/180 because the trigonometric functions expect radians.
 
 static bool gps_origin_set;
 static bool gps_processing_initialized;

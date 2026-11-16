@@ -6,14 +6,15 @@
 #include "Drone_Hardware/LDR.h"
 
 /* A 12-bit ADC represents voltage using counts from 0 to 4095. */
-#define ADC_MAX_VALUE 4095.0f
-#define LDR_NODE DT_PATH(zephyr_user)
+#define ADC_MAX_VALUE 4095.0f // I use 4095 as the full-scale count for a 12-bit ADC; the calibrated formula uses measured endpoints.
+#define LDR_NODE DT_PATH(zephyr_user) // I get the LDR ADC connection from the zephyr,user node in the overlay.
 
 static const struct adc_dt_spec ldr_adc =
     ADC_DT_SPEC_GET_BY_NAME(LDR_NODE, ldr);
 
-static int dark_value = -1;
-static int bright_value = -1;
+/* I use the average raw readings from the covered and phone-light tests. */
+static int dark_value = 3870; // I use the average covered reading as my 0% light reference.
+static int bright_value = 1393; // I use the average phone-light reading as my 100% reference, not as a lux measurement.
 
 /* Check the ADC and configure its channel once during startup. */
 int LDR_Init(void)
@@ -27,6 +28,7 @@ int LDR_Init(void)
 }
 
 /* Store measured endpoints. The current percentage formula does not use them yet. */
+/* LDR_Read now uses these saved endpoints to calculate the percentage. */
 void LDR_SetCalibration(int dark_raw, int bright_raw)
 {
     dark_value = dark_raw;
@@ -37,6 +39,12 @@ void LDR_SetCalibration(int dark_raw, int bright_raw)
 int LDR_Read(struct LDR_Data *data)
 {
     if (data == NULL)
+    {
+        return -EINVAL;
+    }
+
+    /* Equal endpoints would cause a division by zero. */
+    if (dark_value == bright_value)
     {
         return -EINVAL;
     }
@@ -80,8 +88,10 @@ int LDR_Read(struct LDR_Data *data)
      * This assumes brighter light gives a lower ADC count with our wiring.
      * It maps the full ADC range, not the measured dark/bright endpoints yet.
      */
+    /* I now use the measured endpoints instead of the full ADC range above. */
     float percentage =
-        ((ADC_MAX_VALUE - (float)raw_value) / ADC_MAX_VALUE) * 100.0f;
+        (((float)dark_value - (float)raw_value) /
+         ((float)dark_value - (float)bright_value)) * 100.0f;
 
     /* Keep the reported result inside the 0-100 percent range. */
     if (percentage < 0.0f)

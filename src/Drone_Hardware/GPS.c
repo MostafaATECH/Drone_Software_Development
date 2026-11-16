@@ -15,11 +15,11 @@
 #include <stdbool.h>
 
 /* Configuration */
-#define GPS_BUFFER_SIZE          512
-#define GPS_LINE_SIZE            128
-#define GPS_THREAD_STACK_SIZE    2048
-#define GPS_THREAD_PRIORITY      5
-#define GPS_THREAD_INTERVAL_MS   20
+#define GPS_BUFFER_SIZE          512 // I keep incoming bytes here until the GPS thread reads them.
+#define GPS_LINE_SIZE            128 // I leave room for one GGA sentence and its ending null character.
+#define GPS_THREAD_STACK_SIZE    2048 // I reserve room for parsing and local variables; I still need to measure stack use.
+#define GPS_THREAD_PRIORITY      5 // I let GPS work run before the main thread, which uses priority 10.
+#define GPS_THREAD_INTERVAL_MS   20 // I check the buffer every 20 ms; this does not change the GPS receiver's update rate.
 
 /* UART */
 static const struct device *gps_uart;

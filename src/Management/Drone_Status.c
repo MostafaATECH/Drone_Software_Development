@@ -7,15 +7,15 @@
 #include <errno.h>
 
 /* These limits are starting values and can be adjusted after testing. */
-#define GRAVITY_MS2             9.80665f
-#define MOVEMENT_ACCEL_MS2      1.5f
-#define MOVEMENT_GYRO_DPS       5.0f
+#define GRAVITY_MS2             9.80665f // I compare acceleration magnitude with gravity because it is not zero at rest.
+#define MOVEMENT_ACCEL_MS2      1.5f // I use this starting margin around gravity to reduce noise-triggered movement; it still needs testing.
+#define MOVEMENT_GYRO_DPS       5.0f // I use 5 degrees/s as a starting rotation threshold, above small stationary gyro readings.
 
 /* A condition must continue for this long before the state changes. */
-#define PROBLEM_CONFIRM_MS      2000
-#define FLYING_CONFIRM_MS       1000
-#define IDLE_CONFIRM_MS         3000
-#define RECOVERY_CONFIRM_MS     2000
+#define PROBLEM_CONFIRM_MS      2000 // I require two seconds of a detected problem so one brief error does not change the state.
+#define FLYING_CONFIRM_MS       1000 // I require one continuous second of movement to avoid reacting to a short bump.
+#define IDLE_CONFIRM_MS         3000 // I wait three seconds without detected movement before returning to IDLE.
+#define RECOVERY_CONFIRM_MS     2000 // I require at least two seconds of acceptable readings to leave PROBLEM; IDLE still needs three.
 
 /* Static values remember the decision and its timer between function calls. */
 static enum Drone_State current_state;

@@ -80,7 +80,7 @@ int main(void)
     {
         printk("IMU initialized successfully\n");
         printk("Keep the IMU still during calibration\n");
-        k_sleep(K_SECONDS(1));
+        k_sleep(K_SECONDS(1)); // I allow a short settling time before measuring the stationary gyro bias.
 
         imu_ret = IMU_Calibrate();
 
@@ -141,7 +141,7 @@ int main(void)
      * Main uses 10, so sensor threads at 5 can interrupt serial printing.
      */
     /* Let the sensor threads run while a long text report is printing. */
-    k_thread_priority_set(k_current_get(), 10);
+    k_thread_priority_set(k_current_get(), 10); // I give main a lower priority than the sensor threads so reporting does not take priority over sampling.
 
     while (1)
     {
