@@ -1,0 +1,24 @@
+#ifndef FLASH_LOG_H
+#define FLASH_LOG_H
+
+#include <stdint.h>
+#include "Management/Modes.h"
+#include "Management/Drone_Status.h"
+
+/* One entry every five minutes; the NVS ring retains the latest 16 entries. */
+#define FLASH_LOG_CAPACITY 16
+
+/* Mount the internal-Flash NVS partition and recover the saved record index. */
+int Flash_Log_Init(void);
+
+/* Store a telemetry snapshot when the periodic NORMAL-mode interval is due. */
+void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
+                      uint32_t uptime_seconds);
+
+/* Print one saved record; index zero selects the newest record. */
+int Flash_Log_PrintRecent(uint8_t index_from_newest);
+
+/* Return the number of saved records currently available for browsing. */
+uint8_t Flash_Log_Count(void);
+
+#endif

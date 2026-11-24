@@ -16,6 +16,7 @@ target_sources(app PRIVATE
     src/Management/IMU_Processing.c
     src/Management/GPS_Processing.c
     src/Management/Mean_Data_Analysis.c
+    "src/advanced mode/Flash_Log.c"
 
     src/Monitoring/Serial_Monitoring.c
     src/Monitoring/Data_sending.c
@@ -24,5 +25,5 @@ target_sources(app PRIVATE
 
 # Directory containing header files
 target_include_directories(app PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    "${CMAKE_CURRENT_SOURCE_DIR}/Include"
 )

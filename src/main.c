@@ -14,6 +14,7 @@
 #include "Management/IMU_Processing.h"
 #include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "advanced mode/Flash_Log.h"
 #include "Management/Drone_Status.h"
 #include "Management/Modes.h"
 
@@ -30,6 +31,11 @@ int main(void)
 
     Mean_Data_Analysis_Init();
     Drone_Status_Init();
+
+    int flash_log_ret = Flash_Log_Init();
+    if (flash_log_ret != 0) {
+        printk("Internal flash log unavailable: %d\n", flash_log_ret);
+    }
 
     /* Start in TEST mode; the common-anode LED shows blue. */
     if (RGB_LED_Init() == 0) {
@@ -133,7 +139,7 @@ int main(void)
 
     int modes_ret = Modes_Init();
     if (modes_ret != 0) {
-        printk("B1 initialization failed: %d; remaining in TEST\n", modes_ret);
+        printk("Button interrupt setup failed: %d; remaining in TEST\n", modes_ret);
     }
 
     /*
@@ -147,7 +153,7 @@ int main(void)
     {
 
         /* Hardware setup is not repeated when B1 changes the operating mode. */
-        /* Modes_Run chooses the next deadline and keeps B1 responsive. */
+        /* Modes_Run updates the active mode and handles queued B1/B2 events. */
         int64_t wake_ms = Modes_Run();
         /* Sleep until that uptime, giving the CPU to other ready threads. */
         k_sleep(K_TIMEOUT_ABS_MS(wake_ms));
