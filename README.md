@@ -5,7 +5,7 @@
 Group Members:
 
 - Mostafa Abd Al Kader
-- Cristian
+- Cristian Dorhoi Munteanu
 
 A Zephyr RTOS application for the **NUCLEO-WL55JC**. It reads an MPU6050 IMU,
 a GPS module, an LDR light sensor, and a Si7021 temperature/humidity sensor.
