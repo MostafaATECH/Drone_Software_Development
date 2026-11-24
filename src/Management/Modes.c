@@ -14,29 +14,39 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/sys/util.h>
 #include <errno.h>
 #include <stdbool.h>
 
-#define APP_CYCLE_MS         20 // Main loop cadence for state processing; B1 itself is interrupt-driven.
+#define APP_CYCLE_MS         20 // Main loop cadence for state processing; all buttons are interrupt-driven.
 #define BUTTON_DEBOUNCE_MS   40 // I wait for a stable button level so contact bounce is not counted as extra presses.
 #define SLOW_SENSOR_MS       2000 // I read LDR and TH every two seconds, within the project's suggested slow-sensor interval.
 #define TEST_REPORT_MS       2000 // I print TEST diagnostics every two seconds, as required by the project.
 #define NORMAL_REPORT_MS     5000 // I print NORMAL telemetry every five seconds, as required by the project.
 #define SIMU_REPORT_MS       100 // I send simulator frames every 100 ms to meet the required 10 Hz rate.
+#define LOG_LONG_PRESS_MS    1000
 
-/* sw0 (B1) changes mode; sw1 (B2) requests a saved log record. */
+/* B1 (sw0) changes modes/deletes, B2 (sw1) enters/browses/exits logs, B3 (sw2) advances. */
 static const struct gpio_dt_spec mode_button =
     GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 static const struct gpio_dt_spec log_button =
     GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
+static const struct gpio_dt_spec forward_button =
+    GPIO_DT_SPEC_GET(DT_ALIAS(sw2), gpios);
 
 static enum Operating_Mode current_mode = MODE_TEST;
+static enum Operating_Mode mode_before_log = MODE_TEST;
 static struct Modes_Data latest_data;
 static int64_t next_report_ms;
 /* Debounced GPIO transitions are queued for handling by the main loop. */
 static int mode_button_stable;
 static int log_button_stable;
+static int forward_button_stable;
 static uint8_t log_cursor;
+static int64_t mode_button_pressed_ms;
+static int64_t log_button_pressed_ms;
+static enum Operating_Mode mode_at_log_press;
+static enum Operating_Mode mode_at_mode_press;
 /* Remember the output colour so unchanged colours do not rewrite the GPIO pins. */
 static int previous_color = -1;
 
@@ -45,14 +55,22 @@ K_MUTEX_DEFINE(sensor_data_mutex);
 K_THREAD_STACK_DEFINE(slow_sensor_stack, 1536); // I reserve space for LDR/TH driver calls; I still need to measure stack use.
 static struct k_thread slow_sensor_thread;
 
+enum Button_Id {
+    BUTTON_MODE,
+    BUTTON_LOG,
+    BUTTON_FORWARD,
+};
+
 struct Button_Event {
-    bool log_button;
+    enum Button_Id button;
     bool pressed;
     int64_t timestamp_ms;
 };
 
 K_MSGQ_DEFINE(button_event_queue, sizeof(struct Button_Event), 8, 4);
-static struct gpio_callback button_gpio_callback;
+static struct gpio_callback mode_button_callback;
+static struct gpio_callback log_button_callback;
+static struct gpio_callback forward_button_callback;
 static struct k_work_delayable button_debounce_work;
 
 static void Modes_ButtonInterrupt(const struct device *port,
@@ -101,19 +119,18 @@ static void Slow_Sensor_Thread(void *a, void *b, void *c)
     }
 }
 
-/* Either button edge restarts the shared debounce timer. */
+/* Any B1/B2/B3 edge restarts the shared debounce timer. */
 static void Modes_ButtonInterrupt(const struct device *port,
                                  struct gpio_callback *callback,
                                  gpio_port_pins_t pins)
 {
     ARG_UNUSED(port);
     ARG_UNUSED(callback);
-    if ((pins & (BIT(mode_button.pin) | BIT(log_button.pin))) != 0U) {
-        k_work_reschedule(&button_debounce_work, K_MSEC(BUTTON_DEBOUNCE_MS));
-    }
+    ARG_UNUSED(pins);
+    k_work_reschedule(&button_debounce_work, K_MSEC(BUTTON_DEBOUNCE_MS));
 }
 
-/* Sample both buttons after debounce and queue any stable transition. */
+/* Sample the three buttons after debounce and queue stable transitions. */
 static void Modes_ButtonDebounceWork(struct k_work *work)
 {
     ARG_UNUSED(work);
@@ -122,7 +139,7 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
     if (pressed >= 0 && pressed != mode_button_stable) {
         mode_button_stable = pressed;
         struct Button_Event event = {
-            .log_button = false,
+            .button = BUTTON_MODE,
             .pressed = pressed != 0,
             .timestamp_ms = k_uptime_get(),
         };
@@ -135,7 +152,7 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
     if (pressed >= 0 && pressed != log_button_stable) {
         log_button_stable = pressed;
         struct Button_Event event = {
-            .log_button = true,
+            .button = BUTTON_LOG,
             .pressed = pressed != 0,
             .timestamp_ms = k_uptime_get(),
         };
@@ -143,36 +160,83 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
             printk("B2 event queue full; button transition ignored.\n");
         }
     }
+
+    pressed = gpio_pin_get_dt(&forward_button);
+    if (pressed >= 0 && pressed != forward_button_stable) {
+        forward_button_stable = pressed;
+        struct Button_Event event = {
+            .button = BUTTON_FORWARD,
+            .pressed = pressed != 0,
+            .timestamp_ms = k_uptime_get(),
+        };
+        if (k_msgq_put(&button_event_queue, &event, K_NO_WAIT) != 0) {
+            printk("B3 event queue full; button transition ignored.\n");
+        }
+    }
 }
 
-/* Apply queued transitions in main context, keeping mode state out of the ISR. */
-static void Modes_ProcessButtonEvents(void)
+/* Show the current chronological selection, or explain that the ring is empty. */
+static void Modes_ShowSelectedLog(void)
 {
-    struct Button_Event event;
-    while (k_msgq_get(&button_event_queue, &event, K_NO_WAIT) == 0) {
-        if (event.log_button) {
-            if (!event.pressed) {
-                continue;
-            }
-            uint8_t count = Flash_Log_Count();
-            if (count == 0U) {
-                Flash_Log_PrintRecent(0);
-            } else {
-                if (log_cursor >= count) {
-                    log_cursor = 0;
-                }
-                Flash_Log_PrintRecent(log_cursor);
-                log_cursor = (uint8_t)((log_cursor + 1U) % count);
-            }
-            continue;
+    uint8_t count = Flash_Log_Count();
+    if (count == 0U) {
+        log_cursor = 0U;
+        Flash_Log_PrintAt(0U);
+        return;
+    }
+    if (log_cursor >= count) {
+        log_cursor = (uint8_t)(count - 1U);
+    }
+    Flash_Log_PrintAt(log_cursor);
+}
+
+/* B2 enters log mode, browses backward there, or restores the prior mode. */
+static void Modes_HandleLogButton(const struct Button_Event *event)
+{
+    if (event->pressed) {
+        log_button_pressed_ms = event->timestamp_ms;
+        mode_at_log_press = current_mode;
+        if (current_mode != MODE_ADVANCED) {
+            mode_before_log = current_mode;
+            current_mode = MODE_ADVANCED;
+            log_cursor = 0U;
+            Modes_ShowSelectedLog();
+            next_report_ms = event->timestamp_ms;
+        }
+        return;
+    }
+
+    /* Ignore the release belonging to the B2 press that entered log mode. */
+    if (mode_at_log_press != MODE_ADVANCED || current_mode != MODE_ADVANCED) {
+        return;
+    }
+
+    if (event->timestamp_ms - log_button_pressed_ms >= LOG_LONG_PRESS_MS) {
+        current_mode = mode_before_log;
+        next_report_ms = event->timestamp_ms;
+        printk("#LOG Returning to the previous mode.\n");
+        return;
+    }
+
+    /* A short B2 press moves backward to the previous (older) entry. */
+    uint8_t count = Flash_Log_Count();
+    if (count > 0U) {
+        log_cursor = log_cursor == 0U ? (uint8_t)(count - 1U) :
+                     (uint8_t)(log_cursor - 1U);
+    }
+    Modes_ShowSelectedLog();
+}
+
+/* B1 cycles modes normally and deletes the selected entry on a long log-mode press. */
+static void Modes_HandleModeButton(const struct Button_Event *event)
+{
+    if (event->pressed) {
+        mode_button_pressed_ms = event->timestamp_ms;
+        mode_at_mode_press = current_mode;
+        if (current_mode == MODE_ADVANCED) {
+            return;
         }
 
-        /* B1 advances mode on press; its release only completes debounce. */
-        if (!event.pressed) {
-            continue;
-        }
-
-        /* One debounced press advances once; holding B1 does not repeat. */
         switch (current_mode) {
         case MODE_TEST:
             current_mode = MODE_NORMAL;
@@ -184,14 +248,52 @@ static void Modes_ProcessButtonEvents(void)
             current_mode = MODE_TEST;
             break;
         }
-
-        /* Keep stats and report timing aligned with the accepted button edge. */
         Mean_Data_Analysis_SetEnabled(current_mode == MODE_NORMAL);
-        next_report_ms = event.timestamp_ms;
+        next_report_ms = event->timestamp_ms;
+        return;
+    }
+
+    if (mode_at_mode_press == MODE_ADVANCED &&
+        current_mode == MODE_ADVANCED &&
+        event->timestamp_ms - mode_button_pressed_ms >= LOG_LONG_PRESS_MS) {
+        if (Flash_Log_DeleteAt(log_cursor) == 0) {
+            uint8_t count = Flash_Log_Count();
+            if (count == 0U) {
+                log_cursor = 0U;
+            } else if (log_cursor >= count) {
+                log_cursor = (uint8_t)(count - 1U);
+            }
+            Modes_ShowSelectedLog();
+        }
     }
 }
 
-/* Start in TEST, create the slow-sensor thread once, and configure B1. */
+/* Apply queued transitions in main context, keeping mode state out of the ISR. */
+static void Modes_ProcessButtonEvents(void)
+{
+    struct Button_Event event;
+    while (k_msgq_get(&button_event_queue, &event, K_NO_WAIT) == 0) {
+        switch (event.button) {
+        case BUTTON_MODE:
+            Modes_HandleModeButton(&event);
+            break;
+        case BUTTON_LOG:
+            Modes_HandleLogButton(&event);
+            break;
+        case BUTTON_FORWARD:
+            if (event.pressed && current_mode == MODE_ADVANCED) {
+                uint8_t count = Flash_Log_Count();
+                if (count > 0U) {
+                    log_cursor = (uint8_t)((log_cursor + 1U) % count);
+                }
+                Modes_ShowSelectedLog();
+            }
+            break;
+        }
+    }
+}
+
+/* Start in TEST, create the slow-sensor thread, and configure B1/B2/B3 IRQs. */
 int Modes_Init(void)
 {
     current_mode = MODE_TEST;
@@ -204,12 +306,13 @@ int Modes_Init(void)
     next_report_ms = k_uptime_get() + TEST_REPORT_MS;
     Mean_Data_Analysis_SetEnabled(false);
 
-    /* Sensor acquisition continues even if B1 interrupt setup reports an error. */
+    /* Sensor acquisition continues even if button interrupt setup reports an error. */
     k_thread_create(&slow_sensor_thread, slow_sensor_stack,
                     K_THREAD_STACK_SIZEOF(slow_sensor_stack),
                     Slow_Sensor_Thread, NULL, NULL, NULL, 5, 0, K_NO_WAIT);
 
-    if (!gpio_is_ready_dt(&mode_button) || !gpio_is_ready_dt(&log_button)) {
+    if (!gpio_is_ready_dt(&mode_button) || !gpio_is_ready_dt(&log_button) ||
+        !gpio_is_ready_dt(&forward_button)) {
         return -ENODEV;
     }
     int ret = gpio_pin_configure_dt(&mode_button, GPIO_INPUT);
@@ -220,20 +323,35 @@ int Modes_Init(void)
     if (ret < 0) {
         return ret;
     }
+    ret = gpio_pin_configure_dt(&forward_button, GPIO_INPUT);
+    if (ret < 0) {
+        return ret;
+    }
 
     /* A button held at startup must be released before its next press counts. */
     mode_button_stable = gpio_pin_get_dt(&mode_button);
     log_button_stable = gpio_pin_get_dt(&log_button);
-    if (mode_button_stable < 0 || log_button_stable < 0) {
+    forward_button_stable = gpio_pin_get_dt(&forward_button);
+    if (mode_button_stable < 0 || log_button_stable < 0 ||
+        forward_button_stable < 0) {
         return -EIO;
     }
     k_work_init_delayable(&button_debounce_work, Modes_ButtonDebounceWork);
-    gpio_init_callback(&button_gpio_callback, Modes_ButtonInterrupt,
-                       BIT(mode_button.pin) | BIT(log_button.pin));
-    if (mode_button.port != log_button.port) {
-        return -ENOTSUP;
+    gpio_init_callback(&mode_button_callback, Modes_ButtonInterrupt,
+                       BIT(mode_button.pin));
+    gpio_init_callback(&log_button_callback, Modes_ButtonInterrupt,
+                       BIT(log_button.pin));
+    gpio_init_callback(&forward_button_callback, Modes_ButtonInterrupt,
+                       BIT(forward_button.pin));
+    ret = gpio_add_callback(mode_button.port, &mode_button_callback);
+    if (ret < 0) {
+        return ret;
     }
-    ret = gpio_add_callback(mode_button.port, &button_gpio_callback);
+    ret = gpio_add_callback(log_button.port, &log_button_callback);
+    if (ret < 0) {
+        return ret;
+    }
+    ret = gpio_add_callback(forward_button.port, &forward_button_callback);
     if (ret < 0) {
         return ret;
     }
@@ -242,6 +360,10 @@ int Modes_Init(void)
         return ret;
     }
     ret = gpio_pin_interrupt_configure_dt(&log_button, GPIO_INT_EDGE_BOTH);
+    if (ret < 0) {
+        return ret;
+    }
+    ret = gpio_pin_interrupt_configure_dt(&forward_button, GPIO_INT_EDGE_BOTH);
     if (ret < 0) {
         return ret;
     }
@@ -298,12 +420,14 @@ int64_t Modes_Run(void)
     /* State detection runs in every mode, independently of printing. */
     Drone_Status_Update(&imu, imu_ret, gps_ret, ldr_ret, th_ret, now_ms);
 
-    /* TEST/SIMU colours override the state colour; NORMAL shows the state. */
+    /* TEST/SIMU/ADVANCED set mode colours; NORMAL shows the tracker state. */
     enum RGB_Color color;
     if (current_mode == MODE_TEST) {
         color = RGB_BLUE;
     } else if (current_mode == MODE_SIMU) {
         color = RGB_PURPLE;
+    } else if (current_mode == MODE_ADVANCED) {
+        color = RGB_BLUE;
     } else if (Drone_Status_Get() == DRONE_PROBLEM) {
         color = RGB_RED;
     } else if (Drone_Status_Get() == DRONE_FLYING) {
@@ -323,10 +447,12 @@ int64_t Modes_Run(void)
                          (uint32_t)(now_ms / 1000));
     }
 
-    /* Select the active mode's output; B2 can add an explicit #LOG response. */
+    /* The log browser stays quiet until a button requests a record. */
     if (now_ms >= next_report_ms) {
         int period_ms;
-        if (current_mode == MODE_SIMU) {
+        if (current_mode == MODE_ADVANCED) {
+            period_ms = APP_CYCLE_MS;
+        } else if (current_mode == MODE_SIMU) {
             Data_Sending_Run();
             period_ms = SIMU_REPORT_MS;
         } else {
@@ -344,7 +470,7 @@ int64_t Modes_Run(void)
         }
     }
 
-    /* Keep state processing responsive; B1 transitions arrive through GPIO IRQs. */
+    /* Keep state processing responsive; button transitions arrive through GPIO IRQs. */
     int64_t wake_ms = k_uptime_get() + APP_CYCLE_MS;
     return next_report_ms < wake_ms ? next_report_ms : wake_ms;
 }

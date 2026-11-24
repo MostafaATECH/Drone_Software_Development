@@ -11,7 +11,8 @@
 enum Operating_Mode {
     MODE_TEST,
     MODE_NORMAL,
-    MODE_SIMU
+    MODE_SIMU,
+    MODE_ADVANCED
 };
 
 /* Both reports use the same readings and their latest error codes. */

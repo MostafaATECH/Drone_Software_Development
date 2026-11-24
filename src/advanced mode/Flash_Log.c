@@ -6,6 +6,7 @@
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/sys/util.h>
 
 #include <errno.h>
 #include <math.h>
@@ -176,32 +177,70 @@ void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
     last_record_uptime = uptime_seconds;
 }
 
-/* Return how many records are currently retained in the ring. */
+/* Count valid entries in the active sequence window, excluding deleted slots. */
 uint8_t Flash_Log_Count(void)
 {
-    return (uint8_t)(next_sequence < FLASH_LOG_CAPACITY ?
-                     next_sequence : FLASH_LOG_CAPACITY);
+    if (!log_ready) {
+        return 0U;
+    }
+
+    uint8_t count = 0U;
+    for (uint32_t age = 0U; age < FLASH_LOG_CAPACITY; age++) {
+        uint32_t sequence = next_sequence - 1U - age;
+        struct Telemetry_Record record;
+        if (ReadBySequence(sequence, &record) == 0) {
+            count++;
+        }
+    }
+
+    return count;
 }
 
-/* Print the selected record to the terminal, where index zero is newest. */
-int Flash_Log_PrintRecent(uint8_t index_from_newest)
+/* Resolve an oldest-first browse index to its NVS sequence and record. */
+static int FindRecordAt(uint8_t index_from_oldest, uint32_t *sequence_out,
+                        struct Telemetry_Record *record_out)
 {
-    uint32_t count = Flash_Log_Count();
-    if (!log_ready || index_from_newest >= count) {
+    if (!log_ready || sequence_out == NULL || record_out == NULL) {
+        return -ENODEV;
+    }
+
+    uint8_t count = 0U;
+    for (int32_t age = FLASH_LOG_CAPACITY - 1; age >= 0; age--) {
+        uint32_t sequence = next_sequence - 1U - (uint32_t)age;
+        struct Telemetry_Record record;
+        if (ReadBySequence(sequence, &record) != 0) {
+            continue;
+        }
+        if (count == index_from_oldest) {
+            *sequence_out = sequence;
+            *record_out = record;
+            return 0;
+        }
+        count++;
+    }
+    return -ENOENT;
+}
+
+/* Print one saved record in chronological order, with zero as the oldest. */
+int Flash_Log_PrintAt(uint8_t index_from_oldest)
+{
+    uint8_t count = Flash_Log_Count();
+    if (!log_ready || index_from_oldest >= count) {
         printk("#LOG No stored record at that position.\n");
         return -ENOENT;
     }
 
-    uint32_t sequence = next_sequence - 1U - index_from_newest;
+    uint32_t sequence;
     struct Telemetry_Record r;
-    int ret = ReadBySequence(sequence, &r);
+    int ret = FindRecordAt(index_from_oldest, &sequence, &r);
     if (ret != 0) {
         printk("#LOG Stored record is unavailable or invalid.\n");
         return ret;
     }
+    ARG_UNUSED(sequence);
 
-    printk("#LOG record %u of %u (newest first)\n",
-           (unsigned int)(index_from_newest + 1U), (unsigned int)count);
+    printk("#LOG record %u of %u (oldest first)\n",
+           (unsigned int)(index_from_oldest + 1U), (unsigned int)count);
     if (r.utc_valid) {
         printk("#LOG UTC %02u:%02u:%02u | uptime %u s | state %s\n",
                r.utc_hours, r.utc_minutes, r.utc_seconds,
@@ -224,5 +263,26 @@ int Flash_Log_PrintRecent(uint8_t index_from_newest)
            (double)r.accel_magnitude, (double)r.gyro_magnitude,
            (double)r.light, (double)r.temperature, (double)r.humidity);
     printk("#LOG Invalid-data mask: 0x%04X\n", r.validity);
+    return 0;
+}
+
+/* Delete one selected entry; NVS stores a tombstone so deletion survives reset. */
+int Flash_Log_DeleteAt(uint8_t index_from_oldest)
+{
+    uint32_t sequence;
+    struct Telemetry_Record record;
+    int ret = FindRecordAt(index_from_oldest, &sequence, &record);
+    if (ret != 0) {
+        printk("#LOG No stored record to delete at that position.\n");
+        return ret;
+    }
+
+    ret = nvs_delete(&log_fs, SlotId(sequence));
+    if (ret != 0) {
+        printk("#LOG Delete failed: %d\n", ret);
+        return ret;
+    }
+
+    printk("#LOG Deleted record %u.\n", (unsigned int)sequence);
     return 0;
 }

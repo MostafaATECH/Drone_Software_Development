@@ -153,7 +153,7 @@ int main(void)
     {
 
         /* Hardware setup is not repeated when B1 changes the operating mode. */
-        /* Modes_Run updates the active mode and handles queued B1/B2 events. */
+        /* Modes_Run updates the active mode and handles queued B1/B2/B3 events. */
         int64_t wake_ms = Modes_Run();
         /* Sleep until that uptime, giving the CPU to other ready threads. */
         k_sleep(K_TIMEOUT_ABS_MS(wake_ms));

@@ -55,6 +55,7 @@ the STM32.
 | RGB blue cathode | D6 through its own resistor | PB10 |
 | User button B1 | Onboard button | PA0 / `sw0` |
 | User button B2 | Onboard button | PA1 / `sw1` |
+| User button B3 | Onboard button | PC6 / `sw2` |
 
 The RGB outputs are **active-low**: a low GPIO level turns a channel on, and
 a high level turns it off. Use a separate current-limiting resistor for each
@@ -68,7 +69,8 @@ its signal wires connected is not our recovery-test procedure.
 
 ## Operating modes
 
-The application starts in **TEST**. Each debounced press of **B1** advances:
+The application starts in **TEST**. Outside ADVANCED, each debounced press of
+**B1** advances:
 
 ```text
 TEST -> NORMAL -> SIMU -> TEST
@@ -79,17 +81,23 @@ TEST -> NORMAL -> SIMU -> TEST
 | TEST | Human-readable sensor report | Every 2 seconds | Blue |
 | NORMAL | Human-readable sensor report | Every 5 seconds | Tracker-state colour |
 | NORMAL | Mean, minimum, maximum and sample count | Every 30 seconds | Tracker-state colour |
-| SIMU | Fixed-width simulator frames; B2 can request marked log lines | Every 100 ms / 10 Hz | Purple |
+| SIMU | Fixed-width simulator frames | Every 100 ms / 10 Hz | Purple |
+| ADVANCED | Browse and delete stored records | On button press | Blue |
 
-B1 and B2 use GPIO interrupts on both edges with a 40 ms debounce time. B1
-changes the operating mode; B2 prints the next saved log record while leaving
-the current mode active. Mode changes do not restart sensor acquisition, reset
-IMU angles, or choose a new GPS origin. Entering NORMAL starts a fresh
-statistics window; leaving NORMAL discards its unfinished window.
+B1, B2, and B3 use GPIO interrupts on both edges with a 40 ms debounce time.
+B1 cycles TEST, NORMAL, and SIMU. B2 enters ADVANCED from the current mode;
+short B2 presses move backward to older records, and a one-second hold returns
+to the mode active when ADVANCED was entered. B3 moves forward to newer
+records. A one-second B1 hold deletes the selected record; a short B1 press
+does nothing in ADVANCED. Leaving ADVANCED restores the previous mode.
+Mode changes do not restart sensor acquisition, reset IMU angles, or choose a
+new GPS origin. Entering NORMAL starts a fresh statistics window; leaving
+NORMAL discards its unfinished window.
 
 The **mode** selects how information is presented. The **tracker state**
 describes the estimated condition: `IDLE`, `FLYING`, or `PROBLEM`. State
-detection continues in every mode, but TEST and SIMU keep their own LED colours.
+detection continues in every mode, while TEST, SIMU, and ADVANCED use their
+own LED colours.
 
 ## State machines and RGB indicators
 
@@ -131,8 +139,9 @@ zero acceleration is a known validation gap described below.
 [![Operating modes state machine](assets/Modes%20State%20Machine.png)](assets/Modes%20State%20Machine.png)
 
 Implemented in [Modes.c](src/Management/Modes.c). B1 cycles through TEST,
-NORMAL, and SIMU. B2 requests stored telemetry without changing the current
-operating mode.
+NORMAL, and SIMU. B2 enters ADVANCED and remembers the previous mode; B3
+browses forward and long B1 presses delete the selected record. A long B2
+press returns to the remembered mode.
 
 ### RGB output selection
 
@@ -150,6 +159,7 @@ thread. [Modes.c](src/Management/Modes.c) chooses the colour and
 | NORMAL | FLYING | Yellow | Red + green |
 | NORMAL | PROBLEM | Red | Red |
 | SIMU | Any state | Purple | Red + blue |
+| ADVANCED | Any state | Blue | Blue |
 
 ### LED decision-table image
 
@@ -347,8 +357,9 @@ room lighting has no guaranteed percentage.
 
 ## Internal Flash data logging
 
-While in NORMAL, the application stores one telemetry snapshot immediately
-after entering the mode and then every 30 seconds. Each entry includes
+While in NORMAL, the application stores one telemetry snapshot when the
+30-second interval is due. On a fresh device, the first NORMAL cycle creates
+the first record immediately. Each entry includes
 system uptime in seconds, GPS UTC time-of-day when a valid sentence is
 available, GPS fix and coordinates, local position, IMU orientation and
 magnitude summaries, light, temperature, humidity, tracker state, and a mask
@@ -358,27 +369,28 @@ zero after a reboot.
 
 The ring keeps the newest 16 entries, or up to 8 minutes of continuous NORMAL
 logging. The 30-second interval provides a useful history while keeping Flash
-activity out of the 10 Hz SIMU path. TEST and SIMU do not write. Data
-uses the board's 10 KiB storage partition at the end of the STM32WL55JC's
+activity out of the 10 Hz SIMU path. TEST, SIMU, and ADVANCED do not write.
+Data uses the board's 10 KiB storage partition at the end of the STM32WL55JC's
 256 KiB internal Flash; the application image is limited to the first 246 KiB.
 Zephyr NVS rotates erase sectors, uses write-completion metadata and data CRC,
 and ignores incomplete writes after power loss. The ring overwrites old
 records as it fills.
 
-For retrieval, press B2. Each press prints one record, newest first, and later
-presses move to older retained records, wrapping back to the newest. The
-selected TEST, NORMAL, or SIMU mode continues running. Log lines start with
-`#LOG`; in SIMU they appear between simulator frames so a receiver can ignore
-them when parsing lines that start with `$SIMU1`. If no records have been
-recorded yet, the terminal reports that no record is available. A reset
-preserves the ring and its record order.
+For retrieval, press B2 to enter ADVANCED. The oldest retained record is
+selected on entry. Short B3 presses move forward to newer records; B2 moves
+backward to older records. Both directions wrap at the ends. Hold B1 for one
+second to delete the selected record; NVS persists the deletion across resets.
+Hold B2 for one second to return to the mode that was active before entering
+ADVANCED. Log output uses `#LOG` lines. If no records have been recorded yet,
+the terminal reports that the ring is empty. A reset preserves the ring and
+its record order.
 
 ## Simulator serial frames
 
 SIMU uses the same ST-LINK port at 115200 8N1. It sends one ASCII frame every
-100 ms, with no normal reports or statistics mixed in. When B2 requests a
-stored record, readable `#LOG` lines appear between frames; a simulator
-receiver can ignore lines that do not begin with `$SIMU1`.
+100 ms, with no normal reports or statistics mixed in. B2 changes to ADVANCED,
+so the frame stream pauses while records are browsed and resumes when a long
+B2 press returns to SIMU.
 The current implementation uses a **221-byte frame including CRLF**.
 
 ```text
@@ -452,12 +464,12 @@ a frame. Range handling is still a known limitation.
 | GPS UART input | 9600 baud; processing thread checks every 20 ms | Overlay and `GPS.c` |
 | New local GPS position/velocity | Once per new valid GGA update | `GPS_Processing.c`; receiver determines sentence rate |
 | LDR and TH acquisition | Every 2 seconds | `SLOW_SENSOR_MS` in `Modes.c` |
-| B1 mode / B2 log button transitions | GPIO edge interrupts with 40 ms delayed debounce | `Modes.c` |
+| B1/B2/B3 button transitions | GPIO edge interrupts with 40 ms delayed debounce | `Modes.c` |
 | Main state updates | Nominally every 20 ms or earlier report deadline | `Modes.c` |
 | TEST reports | Every 2 seconds | `TEST_REPORT_MS` in `Modes.c` |
 | NORMAL reports | Every 5 seconds | `NORMAL_REPORT_MS` in `Modes.c` |
 | NORMAL statistics | Every 30 seconds | `ANALYSIS_WINDOW_SECONDS` in `Mean_Data_Analysis.c` |
-| NORMAL flash log | Every 5 minutes | `LOG_INTERVAL_SECONDS` in [Flash_Log.c](<src/advanced mode/Flash_Log.c>) |
+| NORMAL flash log | Every 30 seconds | `LOG_INTERVAL_SECONDS` in [Flash_Log.c](<src/advanced mode/Flash_Log.c>) |
 | SIMU frames | Every 100 ms | `SIMU_REPORT_MS` in `Modes.c` |
 
 Acquisition and presentation rates are independent. A 10 Hz simulator frame
@@ -480,7 +492,7 @@ the teacher's required presentation intervals.
 | `src/Management/IMU_Processing.c` | IMU sampling thread and gyro integration |
 | `src/Management/GPS_Processing.c` | Local East/North/Up coordinates and velocity |
 | `src/Management/Drone_Status.c` | State conditions, priority and confirmation times |
-| `src/Management/Modes.c` | B1 mode selection, B2 log requests, slow-sensor cache and report scheduling |
+| `src/Management/Modes.c` | B1 mode selection, B2/B3 log controls, slow-sensor cache and report scheduling |
 | `src/Management/Mean_Data_Analysis.c` | NORMAL-mode statistics |
 | `src/advanced mode/Flash_Log.c` | NVS-backed internal-Flash ring and record display |
 | `src/Management/Priority.c` | Placeholder; current priority rules are implemented elsewhere |
@@ -533,12 +545,13 @@ student's VS Code task paths are correct.
 7. Press B1 to enter SIMU. Confirm purple and frames at 100 ms. Close the
    serial terminal before opening the simulator. Check frame length, checksum,
    flags and sequence.
-8. While still in SIMU, press B2. Confirm `#LOG` output appears and SIMU frames
-   continue; press B2 again to browse an older record.
-9. After at least one NORMAL log entry exists, power-cycle the board and press
-   B2 in the active mode to confirm that the record remains. Record any
-   failures instead of treating a later successful restart as proof of a
-   permanent repair.
+8. From SIMU, press B2 to enter ADVANCED. Confirm the oldest retained record
+   appears; use B3 to browse forward and B2 to browse backward. Hold B2 for one
+   second to return to SIMU and confirm frames resume.
+9. After at least one NORMAL log entry exists, power-cycle the board, enter
+   ADVANCED with B2, and confirm the record remains. Hold B2 to return to TEST.
+   Record any failures instead of treating a later successful restart as proof
+   of a permanent repair.
 
 ## Known limitations
 
