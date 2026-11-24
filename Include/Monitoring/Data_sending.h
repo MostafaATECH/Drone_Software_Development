@@ -13,15 +13,15 @@ typedef struct {
     uint8_t satellites;
     double latitude;
     double longitude;
-    float altitude;
+    double altitude;
 
-    float x;
-    float y;
-    float z;
+    double x;
+    double y;
+    double z;
 
-    float vx;
-    float vy;
-    float vz;
+    double vx;
+    double vy;
+    double vz;
 
     float roll;
     float pitch;

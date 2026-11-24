@@ -5,13 +5,13 @@
 #include <stdbool.h>
 
 struct GPS_ProcessedData {
-    float x;
-    float y;
-    float z;
+    double x;
+    double y;
+    double z;
 
-    float vx;
-    float vy;
-    float vz;
+    double vx;
+    double vy;
+    double vz;
 
     bool valid;
 };

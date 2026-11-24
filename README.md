@@ -521,8 +521,8 @@ student's VS Code task paths are correct.
   therefore not yet a reliable PROBLEM/recovery demonstration. Missing
   satellite fix alone remains excluded from PROBLEM.
 - **GPS UTC parsing:** the current `atoi()` calls do not isolate the two-digit
-  hour/minute fields, so displayed UTC can be malformed. GPS position-derived
-  velocity can also be noisy, and GGA checksum validation is not implemented.
+  hour/minute fields, so displayed UTC can be malformed. The GPS parser checks
+  the GGA checksum, but a valid sentence can still contain a noisy position fix.
 - **SIMU range handling:** values exceeding their field widths can prevent
   frame transmission. Continuous-frame behaviour needs verification across
   error and out-of-range cases, as required by SM5.

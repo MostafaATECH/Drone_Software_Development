@@ -9,6 +9,8 @@
 #include <zephyr/sys/ring_buffer.h>
 
 #include <errno.h>
+#include <ctype.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -61,28 +63,55 @@ static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 
 /* Coordinate conversion to degrees and minutes*/
 /* Convert NMEA degrees/minutes (for example 4030.0) to decimal degrees (40.5). */
-static double GPS_ConvertCoordinate( const char *coordinate, const char *direction){
-
-    if ( coordinate == NULL || direction == NULL || coordinate[ 0 ] == '\0' ) {
-        return 0.0;
+static bool GPS_ConvertCoordinate(const char *coordinate, const char *direction,
+                                  bool latitude, double *result)
+{
+    const size_t degree_digits = latitude ? 2 : 3;
+    const int limit = latitude ? 90 : 180;
+    const char positive = latitude ? 'N' : 'E';
+    const char negative = latitude ? 'S' : 'W';
+    if (strlen(direction) != 1 || (*direction != positive && *direction != negative)) {
+        return false;
     }
 
-    double raw = strtod( coordinate, NULL );
-    int degrees = ( int )( raw / 100.0 );
-    double minutes = raw - ( degrees * 100.0 );
-    double result = ( double )degrees + minutes / 60.0;
-
-    /* South and West coordinates use negative signs. */
-    if ( direction[ 0 ] == 'S' || direction[ 0 ] == 'W' ) {
-        result = -result;
+    size_t digits = strspn(coordinate, "0123456789");
+    if (digits != degree_digits + 2) {
+        return false;
+    }
+    const char *fraction = coordinate + digits;
+    if (*fraction && (*fraction != '.' || !fraction[1] ||
+                      fraction[1 + strspn(fraction + 1, "0123456789")] != '\0')) {
+        return false;
     }
 
-    return result;
+    int degrees = 0;
+    for (size_t i = 0; i < degree_digits; ++i) {
+        degrees = degrees * 10 + (coordinate[i] - '0');
+    }
+    double minutes = strtod(coordinate + degree_digits, NULL);
+    if (minutes >= 60.0 || degrees > limit || (degrees == limit && minutes != 0.0)) {
+        return false;
+    }
+    *result = (degrees + minutes / 60.0) * (*direction == negative ? -1.0 : 1.0);
+    return true;
 }
 
 /* NMEA GGA dataframe parser */
 static int GPS_ParseGGA( char *line, struct GPS_Data *data )
 {
+    char *checksum = strchr(line, '*');
+    if (*line != '$' || checksum == NULL || strlen(checksum + 1) != 2 ||
+        !isxdigit((unsigned char)checksum[1]) || !isxdigit((unsigned char)checksum[2])) {
+        return -EINVAL;
+    }
+    uint8_t actual = 0;
+    for (const char *c = line + 1; c < checksum; ++c) {
+        actual ^= (uint8_t)*c;
+    }
+    if (actual != strtoul(checksum + 1, NULL, 16)) {
+        return -EINVAL;
+    }
+    *checksum = '\0';
     char *fields[ 15 ] = { 0 };
     int field_count = 0;
     char *p = line;
@@ -122,16 +151,26 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
         data->seconds = atoi( fields[ 1 ] + 4 );
     }
 
-    /* Latitude and longitude */
-    data->latitude = GPS_ConvertCoordinate( fields[ 2 ], fields[ 3 ] );
-    data->longitude = GPS_ConvertCoordinate( fields[ 4 ], fields[ 5 ] );
-
     /* Fix quality and satellites */
-    data->fix = ( atoi( fields[ 6 ] ) > 0 );
+    if (strlen(fields[6]) != 1 || !isdigit((unsigned char)fields[6][0])) {
+        return -EINVAL;
+    }
+    data->fix = fields[6][0] != '0';
+    if (!data->fix) {
+        return 0;
+    }
+    if (!GPS_ConvertCoordinate(fields[2], fields[3], true, &data->latitude) ||
+        !GPS_ConvertCoordinate(fields[4], fields[5], false, &data->longitude)) {
+        return -EINVAL;
+    }
     data->satellites = atoi( fields[ 7 ] );
 
     /* Altitude */
-    data->altitude = strtof( fields[ 9 ], NULL );
+    char *end;
+    data->altitude = strtod(fields[9], &end);
+    if (end == fields[9] || *end != '\0' || !isfinite(data->altitude)) {
+        return -EINVAL;
+    }
     data->valid = data->fix;
 
     return 0;

@@ -23,10 +23,10 @@ static double origin_latitude_rad;
 static double origin_longitude_rad;
 static double origin_cos_latitude;
 
-static float previous_x;
-static float previous_y;
-static float previous_z;
-static float origin_altitude;
+static double previous_x;
+static double previous_y;
+static double previous_z;
+static double origin_altitude;
 
 static struct GPS_ProcessedData latest_gps_data;
 
@@ -47,10 +47,10 @@ int GPS_Processing_Init(void)
     origin_longitude_rad = 0.0;
     origin_cos_latitude = 1.0;
 
-    previous_x = 0.0f;
-    previous_y = 0.0f;
-    previous_z = 0.0f;
-    origin_altitude = 0.0f;
+    previous_x = 0.0;
+    previous_y = 0.0;
+    previous_z = 0.0;
+    origin_altitude = 0.0;
 
     latest_gps_data = (struct GPS_ProcessedData){0};
 
@@ -103,22 +103,22 @@ int GPS_Processing_Update(void)
         /* Longitude distances get smaller as we move away from the equator. */
         origin_cos_latitude = cos(origin_latitude_rad);
 
-        previous_x = 0.0f;
-        previous_y = 0.0f;
-        previous_z = 0.0f;
+        previous_x = 0.0;
+        previous_y = 0.0;
+        previous_z = 0.0;
 
         origin_altitude = gps.altitude;
 
         last_sample_time_ms = k_uptime_get();
         gps_origin_set = true;
 
-        latest_gps_data.x = 0.0f;
-        latest_gps_data.y = 0.0f;
-        latest_gps_data.z = 0.0f;
+        latest_gps_data.x = 0.0;
+        latest_gps_data.y = 0.0;
+        latest_gps_data.z = 0.0;
 
-        latest_gps_data.vx = 0.0f;
-        latest_gps_data.vy = 0.0f;
-        latest_gps_data.vz = 0.0f;
+        latest_gps_data.vx = 0.0;
+        latest_gps_data.vy = 0.0;
+        latest_gps_data.vz = 0.0;
 
         latest_gps_data.valid = true;
 
@@ -129,20 +129,18 @@ int GPS_Processing_Update(void)
 
     /* Local approximation near the origin: X East, Y North, Z Up, all in metres. */
     /* Convert longitude displacement into East position (X). */
-    float x = (float)(
+    double x =
         GPS_EARTH_RADIUS_M *
         origin_cos_latitude *
-        (longitude_rad - origin_longitude_rad)
-    );
+        (longitude_rad - origin_longitude_rad);
 
     /* Convert latitude displacement into North position (Y). */
-    float y = (float)(
+    double y =
         GPS_EARTH_RADIUS_M *
-        (latitude_rad - origin_latitude_rad)
-    );
+        (latitude_rad - origin_latitude_rad);
 
     /* Calculate altitude relative to the initial GPS altitude. */
-    float z = gps.altitude - origin_altitude;
+    double z = gps.altitude - origin_altitude;
 
     int64_t current_sample_time_ms = k_uptime_get();
 
@@ -154,8 +152,8 @@ int GPS_Processing_Update(void)
     if (last_sample_time_ms != 0 && elapsed_time_ms > 0) {
 
         /* Velocity = change in position / seconds between processed fixes. */
-        float elapsed_seconds =
-            (float)elapsed_time_ms / 1000.0f;
+        double elapsed_seconds =
+            (double)elapsed_time_ms / 1000.0;
 
         latest_gps_data.vx =
             (x - previous_x) / elapsed_seconds;
@@ -167,9 +165,9 @@ int GPS_Processing_Update(void)
             (z - previous_z) / elapsed_seconds;
     }
     else {
-        latest_gps_data.vx = 0.0f;
-        latest_gps_data.vy = 0.0f;
-        latest_gps_data.vz = 0.0f;
+        latest_gps_data.vx = 0.0;
+        latest_gps_data.vy = 0.0;
+        latest_gps_data.vz = 0.0;
     }
 
     latest_gps_data.x = x;

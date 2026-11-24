@@ -66,12 +66,12 @@ static void IMU_Processing_Thread(
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    int64_t previous_sample_ms = 0;
+    int64_t previous_sample_ms = 0; // calculates the time used for angle integration.
 
     /* One cycle: read, calculate, publish, then sleep for the remaining period. */
     while (1) {
-        int64_t cycle_start_ms = k_uptime_get();
-        struct IMU_Data sample = {0};
+        int64_t cycle_start_ms = k_uptime_get(); // controls the 20 ms sampling period.
+        struct IMU_Data sample = {0}; // Create an empty sample
 
         int ret = IMU_Read(&sample);
 

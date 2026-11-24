@@ -4,12 +4,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+
 /* GPS data structure */
 struct GPS_Data {
     double latitude;
     double longitude;
 
-    float altitude;
+    double altitude;
 
     int satellites;
 
@@ -22,6 +23,7 @@ struct GPS_Data {
     bool fix;
     bool valid;
 };
+
 
 /* GPS initialization */
 int GPS_Init(void);
@@ -36,3 +38,4 @@ int GPS_StartThread(void);
 int GPS_GetData(struct GPS_Data *data);
 
 #endif
+
