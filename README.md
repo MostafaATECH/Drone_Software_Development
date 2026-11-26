@@ -553,7 +553,6 @@ these budgets still needs to be measured on the board. [Zephyr Thread Analyzer](
 | `src/Management/Modes.c` | B1 mode selection, B2/B3 log controls, slow-sensor cache and report scheduling |
 | `src/Management/Mean_Data_Analysis.c` | NORMAL-mode statistics |
 | `src/advanced mode/Flash_Log.c` | NVS-backed internal-Flash ring and record display |
-| `src/Management/Priority.c` | Placeholder; current priority rules are implemented elsewhere |
 | `src/Monitoring/Serial_Monitoring.c` | TEST/NORMAL text output |
 | `src/Monitoring/Data_sending.c` | SIMU fields, flags, formatting and checksum |
 | `src/Output/RGB_LED.c` | Common-anode RGB channel control |
