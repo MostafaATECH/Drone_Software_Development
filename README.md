@@ -26,6 +26,7 @@ see [Known limitations](#known-limitations).
 - [Internal Flash data logging](#internal-flash-data-logging)
 - [Simulator serial frames](#simulator-serial-frames)
 - [Sampling and reporting rates](#sampling-and-reporting-rates)
+- [Memory usage](#memory-usage)
 - [Software structure](#software-structure)
 - [Build and flash](#build-and-flash)
 - [Demonstration checklist](#demonstration-checklist)
@@ -482,6 +483,43 @@ The current integer-millisecond IMU period is `1000 / rate`. Prefer rates
 that divide 1000 exactly, such as 20, 25, or 50 Hz; arbitrary rates can be
 rounded. Changing the acquisition frequency does not automatically change
 the teacher's required presentation intervals.
+
+## Memory usage
+
+### Internal flash
+
+The firmware and the space reserved for the **ADVANCED-mode telemetry log**
+together account for **73.86 KiB of the STM32WL55JC's 256 KiB of internal flash
+(28.85%)**. This non-volatile storage keeps saved telemetry available after a
+reset or power cycle.
+
+### RAM and thread stacks
+
+GPS, IMU, and slow-sensor acquisition run in separate Zephyr threads so each
+can collect data at its own rate while the main thread handles buttons and
+serial reports. Each thread reserves stack space for local variables, function
+calls, and CPU context. [Zephyr thread documentation](https://docs.zephyrproject.org/latest/kernel/services/threads/index.html#thread-stack-objects)
+
+- **GPS (1,536 bytes).** The stack holds temporary NMEA message data and
+  provides room for parsing and numeric conversion. We reduced the original
+  2,048-byte budget after inspecting the compiled call path. The AcubeSAT
+  project provides a reference point for STM32 NMEA processing. Its static
+  analysis estimated 452 bytes for GPS reception and 348 bytes for GPS
+  processing in separate FreeRTOS tasks. [AcubeSAT Memory Analysis Report, section 3.7](https://helit.org/mm/docList/public/AcubeSAT-OBC-G-006.pdf)
+- **MPU6050 IMU (1,536 bytes).** The stack covers polling the driver, handling
+  acceleration and gyroscope samples, and calculating orientation at a target
+  rate of 50 Hz. Zephyr's optional MPU6050 interrupt-handling thread has a
+  1,024-byte default, which provides a reference for the driver workload.
+  [Zephyr MPU6050 driver configuration](https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/main/drivers/sensor/tdk/mpu6050/Kconfig#L45-L50)
+- **Light, temperature, and humidity (1,536 bytes).** These sensors share one
+  stack because they are sampled every two seconds. The stack provides room
+  for local readings and ADC and I²C driver calls. The Si7021 driver reads
+  humidity and temperature in the calling thread. [Zephyr Si7021 driver](https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/main/drivers/sensor/silabs/si7006/si7006.c#L86-L97)
+
+The production build reserves **14,208 bytes of RAM (13.88 KiB out of 64 KiB,
+or 21.68%)**, including application and kernel stacks, buffers, and other
+program data. These figures come from the linked build. Peak stack use with
+these budgets still needs to be measured on the board. [Zephyr Thread Analyzer](https://docs.zephyrproject.org/latest/services/debugging/thread-analyzer.html)
 
 ## Software structure
 
