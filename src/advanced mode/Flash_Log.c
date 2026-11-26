@@ -3,6 +3,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/flash.h>
+#include <zephyr/kernel.h>
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/printk.h>
@@ -15,6 +16,7 @@
 
 #define LOG_ID_BASE 1U
 #define LOG_INTERVAL_SECONDS 30U //Store every 30 sec so we dont have to wait in class
+#define LOG_RETRY_MS 20 /* Keep the old retry spacing after a failed flash write. */
 
 struct Telemetry_Record {
     uint32_t sequence;
@@ -42,6 +44,7 @@ struct Telemetry_Record {
 static struct nvs_fs log_fs;
 static uint32_t next_sequence;
 static uint32_t last_record_uptime;
+static int64_t next_retry_ms;
 static bool log_ready;
 
 /* Map a record sequence to one of the fixed NVS IDs used by the ring. */
@@ -104,22 +107,36 @@ int Flash_Log_Init(void)
     }
     next_sequence = found ? newest + 1U : 0U;
     last_record_uptime = 0U;
+    next_retry_ms = 0;
     log_ready = true;
     return 0;
 }
 
+int64_t Flash_Log_NextDeadline(int64_t now_ms)
+{
+    if (!log_ready) {
+        return INT64_MAX;
+    }
+
+    /* Derive the wakeup from the same whole-second timestamps stored in flash. */
+    uint32_t elapsed_seconds = (uint32_t)(now_ms / 1000) - last_record_uptime;
+    if (next_sequence == 0U || elapsed_seconds >= LOG_INTERVAL_SECONDS) {
+        return MAX(now_ms, next_retry_ms);
+    }
+    return now_ms - now_ms % 1000 + (LOG_INTERVAL_SECONDS - elapsed_seconds) * 1000;
+}
+
 /* Build and persist one NORMAL-mode snapshot when the logging interval expires. */
 void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
-                      uint32_t uptime_seconds)
+                      int64_t now_ms)
 {
-    if (!log_ready || data == NULL ||
-        (next_sequence != 0U && uptime_seconds - last_record_uptime < LOG_INTERVAL_SECONDS)) {
+    if (data == NULL || now_ms < Flash_Log_NextDeadline(now_ms)) {
         return;
     }
 
     struct Telemetry_Record record = {0};
     record.sequence = next_sequence;
-    record.uptime_seconds = uptime_seconds;
+    record.uptime_seconds = (uint32_t)(now_ms / 1000);
     record.state = (uint8_t)state;
     record.gps_fix = data->gps_ret == 0 && data->gps.fix;
     record.satellites = data->gps_ret == 0 ? (uint8_t)data->gps.satellites : 0U;
@@ -171,10 +188,11 @@ void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
     int ret = nvs_write(&log_fs, SlotId(record.sequence), &record, sizeof(record));
     if (ret < 0) {
         printk("Flash log write failed: %d\n", ret);
+        next_retry_ms = k_uptime_get() + LOG_RETRY_MS;
         return;
     }
     next_sequence++;
-    last_record_uptime = uptime_seconds;
+    last_record_uptime = record.uptime_seconds;
 }
 
 /* Count valid entries in the active sequence window, excluding deleted slots. */

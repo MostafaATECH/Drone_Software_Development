@@ -12,9 +12,9 @@
 static const struct adc_dt_spec ldr_adc =
     ADC_DT_SPEC_GET_BY_NAME(LDR_NODE, ldr);
 
-/* I use the average raw readings from the covered and phone-light tests. */
-static int dark_value = 3870; // I use the average covered reading as my 0% light reference.
-static int bright_value = 1393; // I use the average phone-light reading as my 100% reference, not as a lux measurement.
+/* Median raw ADC values measured with the LDR covered and under a phone flashlight. */
+static int dark_value = 3982;
+static int bright_value = 3530;
 
 /* Check the ADC and configure its channel once during startup. */
 int LDR_Init(void)
@@ -27,8 +27,7 @@ int LDR_Init(void)
     return adc_channel_setup_dt(&ldr_adc);
 }
 
-/* Store measured endpoints. The current percentage formula does not use them yet. */
-/* LDR_Read now uses these saved endpoints to calculate the percentage. */
+/* Store the measured endpoints used by LDR_Read. */
 void LDR_SetCalibration(int dark_raw, int bright_raw)
 {
     dark_value = dark_raw;
@@ -84,11 +83,7 @@ int LDR_Read(struct LDR_Data *data)
 
     data->millivolts = (ret == 0) ? millivolts : -1;
 
-    /*
-     * This assumes brighter light gives a lower ADC count with our wiring.
-     * It maps the full ADC range, not the measured dark/bright endpoints yet.
-     */
-    /* I now use the measured endpoints instead of the full ADC range above. */
+    /* With this wiring the ADC count falls as the light level rises. */
     float percentage =
         (((float)dark_value - (float)raw_value) /
          ((float)dark_value - (float)bright_value)) * 100.0f;

@@ -1,0 +1,13 @@
+#include <zephyr/dt-bindings/clock/stm32wl_clock.h>
+
+&cpu0 {
+    /* Start with Stop 0 so GPS reception can wake the MCU on USART1. */
+    cpu-power-states = <&stop0>;
+};
+
+&usart1 {
+    /* An independent HSI16 clock and EXTI 26 allow RX wakeup in Stop 0. */
+    clocks = <&rcc STM32_CLOCK(APB2, 14)>, <&rcc STM32_SRC_HSI USART1_SEL(2)>;
+    wakeup-source;
+    wakeup-line = <26>;
+};

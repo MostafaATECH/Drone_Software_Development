@@ -1,6 +1,7 @@
 
 /* Receive GPS text over UART and publish the latest parsed GGA sentence. */
 #include "Drone_Hardware/GPS.h"
+#include "Management/Modes.h"
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -21,12 +22,12 @@
 #define GPS_LINE_SIZE            128 // I leave room for one GGA sentence and its ending null character.
 #define GPS_THREAD_STACK_SIZE    1536 // Stack budget for NMEA parsing and numeric conversion.
 #define GPS_THREAD_PRIORITY      5 // I let GPS work run before the main thread, which uses priority 10.
-#define GPS_THREAD_INTERVAL_MS   20 // I check the buffer every 20 ms; this does not change the GPS receiver's update rate.
 
 /* UART */
 static const struct device *gps_uart;
 /* Temporary byte storage between the UART interrupt and the parser thread. */
 RING_BUF_DECLARE( gps_rx_buffer, GPS_BUFFER_SIZE );
+K_SEM_DEFINE(gps_rx_ready, 0, 1);
 
 static char gps_line[ GPS_LINE_SIZE ];
 static size_t gps_line_index = 0;
@@ -54,10 +55,10 @@ static void GPS_Thread( void *arg1, void *arg2, void *arg3 )
 
     struct GPS_Data data;
 
-    /* This checks for bytes every 20 ms; the GPS controls its own fix rate. */
+    /* Sleep through UART gaps and partial sentences until the callback signals work. */
     while ( 1 ) {
+        k_sem_take(&gps_rx_ready, K_FOREVER);
         GPS_Read( &data );
-        k_sleep( K_MSEC( GPS_THREAD_INTERVAL_MS ) );
     }
 }
 
@@ -140,15 +141,17 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
         return -EINVAL;
     }
 
-    /*
-     * NMEA time is HHMMSS.sss in UTC.
-     * The current atoi calls read beyond each two-digit pair; this still needs fixing.
-     */
-    /* UTC time */
-    if ( strlen( fields[ 1 ] ) >= 6 ) {
-        data->hours = atoi( fields[ 1 ] );
-        data->minutes = atoi( fields[ 1 ] + 2 );
-        data->seconds = atoi( fields[ 1 ] + 4 );
+    /* NMEA UTC uses two digits per field, optionally followed by fractional seconds. */
+    const char *utc = fields[1];
+    if (strspn(utc, "0123456789") == 6 && (utc[6] == '\0' || utc[6] == '.')) {
+        int hours = 10 * (utc[0] - '0') + (utc[1] - '0');
+        int minutes = 10 * (utc[2] - '0') + (utc[3] - '0');
+        int seconds = 10 * (utc[4] - '0') + (utc[5] - '0');
+        if (hours < 24 && minutes < 60 && seconds <= 60) {
+            data->hours = hours;
+            data->minutes = minutes;
+            data->seconds = seconds;
+        }
     }
 
     /* Fix quality and satellites */
@@ -181,6 +184,7 @@ static int GPS_ParseGGA( char *line, struct GPS_Data *data )
 static void GPS_UART_Callback( const struct device *dev, void *user_data )
 {
     uint8_t buffer[ 32 ];
+    bool parser_ready = false;
     ARG_UNUSED( user_data );
 
     uart_irq_update( dev );
@@ -194,6 +198,14 @@ static void GPS_UART_Callback( const struct device *dev, void *user_data )
         }
 
         ring_buf_put( &gps_rx_buffer, buffer, received );
+        /* Drain long or unterminated input before the ring can fill. */
+        if (memchr(buffer, '\n', received) != NULL ||
+            ring_buf_size_get(&gps_rx_buffer) >= GPS_BUFFER_SIZE / 2) {
+            parser_ready = true;
+        }
+    }
+    if (parser_ready) {
+        k_sem_give(&gps_rx_ready);
     }
 }
 
@@ -273,6 +285,7 @@ int GPS_Read( struct GPS_Data *data )
                     gps_data = parsed_data;
                     gps_data_received = true;
                     k_mutex_unlock( &gps_data_mutex );
+                    Modes_NotifyGPS();
                 }
             }
 

@@ -1,6 +1,7 @@
 /* Sample the IMU in its own thread and integrate gyro rates into angles. */
 #include "Management/IMU_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "Management/Modes.h"
 
 #include <zephyr/kernel.h>
 
@@ -114,6 +115,9 @@ static void IMU_Processing_Thread(
 
             k_mutex_unlock(&imu_data_mutex);
         }
+
+        /* Reuse this scheduled sample to check tracker state without a second polling loop. */
+        Modes_PublishIMU(&sample, ret);
 
         /*
          * Subtract the processing time from the sleep time.

@@ -1,5 +1,7 @@
 # Drone Tracking and Telemetry
 
+![Project overview showing sensor inputs, the STM32 running Zephyr, serial telemetry, and internal flash logging](assets/telemetry-readme-banner.png)
+
 **University project — Embedded Platforms and Communications for IoT**
 
 Group Members:
@@ -241,7 +243,7 @@ another physical sensor sample.
 | GPS | Status | FIX ACQUIRED, NO FIX, or WAITING FOR DATA |
 | GPS | Latitude, longitude | Decimal degrees when a fix is available |
 | GPS | Altitude | Metres from the GPS GGA sentence |
-| GPS | Satellites, UTC | Satellite count and receiver time; see the UTC limitation below |
+| GPS | Satellites, UTC | Satellite count and receiver time of day |
 | Local position | X, Y, Z | Metres: East, North, Up relative to the first valid fix |
 | Velocity | VX, VY, VZ | m/s, estimated from successive local GPS positions |
 | IMU acceleration | X, Y, Z | m/s2, including gravity |
@@ -337,13 +339,14 @@ only one report format for the active mode.
 
 ### LDR calibration
 
-The current defaults in [LDR.c](src/Drone_Hardware/LDR.c) use averages from
-the covered and fixed phone-light tests:
+The current defaults in [LDR.c](src/Drone_Hardware/LDR.c) use the median ADC
+counts with the LDR covered and with a phone flashlight aimed at it from about
+2–3 cm. The ADC uses a longer acquisition time to let the sensor voltage settle.
 
 | Reference | Raw ADC count | Mapped percentage |
 | --- | ---: | ---: |
-| Covered / dark | 3870 | 0% |
-| Phone-light reference | 1393 | 100% |
+| Covered / dark | 3982 | 0% |
+| Phone-light reference | 3530 | 100% |
 
 ```text
 light_percent = 100 * (dark_raw - measured_raw) / (dark_raw - bright_raw)
@@ -462,11 +465,11 @@ a frame. Range handling is still a known limitation.
 | Work | Current rate / period | Where it is selected |
 | --- | --- | --- |
 | IMU acquisition and angle processing | Target 50 Hz / 20 ms | `IMU_SAMPLE_RATE_HZ` in `IMU_Processing.c` |
-| GPS UART input | 9600 baud; processing thread checks every 20 ms | Overlay and `GPS.c` |
+| GPS UART input | 9600 baud. The UART interrupt wakes the parser when a line is ready or the buffer needs draining. | Overlay and `GPS.c` |
 | New local GPS position/velocity | Once per new valid GGA update | `GPS_Processing.c`; receiver determines sentence rate |
 | LDR and TH acquisition | Every 2 seconds | `SLOW_SENSOR_MS` in `Modes.c` |
 | B1/B2/B3 button transitions | GPIO edge interrupts with 40 ms delayed debounce | `Modes.c` |
-| Main state updates | Nominally every 20 ms or earlier report deadline | `Modes.c` |
+| Main thread wakeups | Debounced buttons, new GPS data, tracker changes, or the next scheduled deadline | `Modes.c` |
 | TEST reports | Every 2 seconds | `TEST_REPORT_MS` in `Modes.c` |
 | NORMAL reports | Every 5 seconds | `NORMAL_REPORT_MS` in `Modes.c` |
 | NORMAL statistics | Every 30 seconds | `ANALYSIS_WINDOW_SECONDS` in `Mean_Data_Analysis.c` |
@@ -484,13 +487,30 @@ that divide 1000 exactly, such as 20, 25, or 50 Hz; arbitrary rates can be
 rounded. Changing the acquisition frequency does not automatically change
 the teacher's required presentation intervals.
 
+The main thread sleeps between events and report, tracker confirmation, and
+flash deadlines. Tracker checks reuse fresh IMU samples, so the main thread
+can stay asleep while the tracker condition is stable. The GPS interrupt
+buffers incoming bytes and lets the GPS thread do the parsing.
+
+For a separate Stop 0 test build, append these CMake arguments after `--` in
+the build command and use a separate build directory.
+
+```text
+-DEXTRA_CONF_FILE=confs/power_stop0.conf
+-DEXTRA_DTC_OVERLAY_FILE=boards/nucleo_wl55jc_stop0.overlay
+```
+
+The optional configuration uses LPTIM1 for scheduled wakeups and configures
+USART1 reception as a wake source. Check button wakeup, GPS reception, and
+report timing on the board before using that build for current measurements.
+
 ## Memory usage
 
 ### Internal flash
 
 The firmware and the space reserved for the **ADVANCED-mode telemetry log**
-together account for **73.86 KiB of the STM32WL55JC's 256 KiB of internal flash
-(28.85%)**. This non-volatile storage keeps saved telemetry available after a
+together account for **75.05 KiB of the STM32WL55JC's 256 KiB of internal flash
+(29.32%)**. This non-volatile storage keeps saved telemetry available after a
 reset or power cycle.
 
 ### RAM and thread stacks
@@ -516,8 +536,8 @@ calls, and CPU context. [Zephyr thread documentation](https://docs.zephyrproject
   for local readings and ADC and I²C driver calls. The Si7021 driver reads
   humidity and temperature in the calling thread. [Zephyr Si7021 driver](https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/main/drivers/sensor/silabs/si7006/si7006.c#L86-L97)
 
-The production build reserves **14,208 bytes of RAM (13.88 KiB out of 64 KiB,
-or 21.68%)**, including application and kernel stacks, buffers, and other
+The production build reserves **14,272 bytes of RAM (13.94 KiB out of 64 KiB,
+or 21.78%)**, including application and kernel stacks, buffers, and other
 program data. These figures come from the linked build. Peak stack use with
 these budgets still needs to be measured on the board. [Zephyr Thread Analyzer](https://docs.zephyrproject.org/latest/services/debugging/thread-analyzer.html)
 
@@ -609,9 +629,9 @@ student's VS Code task paths are correct.
   returning cached data after GPS communication stops. A GPS disconnect is
   therefore not yet a reliable PROBLEM/recovery demonstration. Missing
   satellite fix alone remains excluded from PROBLEM.
-- **GPS UTC parsing:** the current `atoi()` calls do not isolate the two-digit
-  hour/minute fields, so displayed UTC can be malformed. The GPS parser checks
-  the GGA checksum, but a valid sentence can still contain a noisy position fix.
+- **Older Flash records:** records saved before the GPS UTC fix may contain
+  malformed timestamps. The GPS parser checks the GGA checksum, but a valid
+  sentence can still contain a noisy position fix.
 - **SIMU range handling:** values exceeding their field widths can prevent
   frame transmission. Continuous-frame behaviour needs verification across
   error and out-of-range cases, as required by SM5.

@@ -4,7 +4,6 @@
  */
 #include "Management/Modes.h"
 #include "Management/Drone_Status.h"
-#include "Management/IMU_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
 #include "advanced mode/Flash_Log.h"
 #include "Monitoring/Serial_Monitoring.h"
@@ -14,17 +13,18 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <errno.h>
 #include <stdbool.h>
 
-#define APP_CYCLE_MS         20 // Main loop cadence for state processing; all buttons are interrupt-driven.
 #define BUTTON_DEBOUNCE_MS   40 // I wait for a stable button level so contact bounce is not counted as extra presses.
 #define SLOW_SENSOR_MS       2000 // I read LDR and TH every two seconds, within the project's suggested slow-sensor interval.
 #define TEST_REPORT_MS       2000 // I print TEST diagnostics every two seconds, as required by the project.
 #define NORMAL_REPORT_MS     5000 // I print NORMAL telemetry every five seconds, as required by the project.
 #define SIMU_REPORT_MS       100 // I send simulator frames every 100 ms to meet the required 10 Hz rate.
 #define LOG_LONG_PRESS_MS    1000
+#define IMU_CONFIRM_MAX_AGE_MS 100 /* Allow several 20 ms sample periods before treating motion data as stale. */
 
 /* B1 (sw0) changes modes/deletes, B2 (sw1) enters/browses/exits logs, B3 (sw2) advances. */
 static const struct gpio_dt_spec mode_button =
@@ -36,8 +36,18 @@ static const struct gpio_dt_spec forward_button =
 
 static enum Operating_Mode current_mode = MODE_TEST;
 static enum Operating_Mode mode_before_log = MODE_TEST;
-static struct Modes_Data latest_data;
+static struct Modes_Data latest_data = {
+    .gps_ret = -EAGAIN,
+    .position_ret = -EAGAIN,
+    .imu_ret = -EAGAIN,
+    .ldr_ret = -EAGAIN,
+    .th_ret = -EAGAIN,
+};
 static int64_t next_report_ms;
+static int64_t next_status_ms = INT64_MAX;
+static int64_t last_imu_ms;
+static bool status_started;
+static atomic_t gps_update_pending;
 /* Debounced GPIO transitions are queued for handling by the main loop. */
 static int mode_button_stable;
 static int log_button_stable;
@@ -52,6 +62,8 @@ static int previous_color = -1;
 
 /* Only hold this lock while copying data, never during a slow sensor read. */
 K_MUTEX_DEFINE(sensor_data_mutex);
+/* Coalesce wakeups while keeping individual button transitions in their queue. */
+K_SEM_DEFINE(modes_work, 0, 1);
 K_THREAD_STACK_DEFINE(slow_sensor_stack, 1536); // I reserve space for LDR/TH driver calls; I still need to measure stack use.
 static struct k_thread slow_sensor_thread;
 
@@ -77,6 +89,59 @@ static void Modes_ButtonInterrupt(const struct device *port,
                                  struct gpio_callback *callback,
                                  gpio_port_pins_t pins);
 static void Modes_ButtonDebounceWork(struct k_work *work);
+
+/* Called under sensor_data_mutex by the producers and the confirmation timeout. */
+static bool Modes_UpdateStatusLocked(int64_t now_ms)
+{
+    if (!status_started) {
+        return false;
+    }
+
+    int64_t previous_deadline = next_status_ms;
+    enum Drone_State previous_state = Drone_Status_Get();
+    /* Wait for a fresh sample before confirming motion if the IMU has stalled.
+     * Explicit sensor errors still follow the usual PROBLEM confirmation time.
+     */
+    if (latest_data.imu_ret == 0 && now_ms - last_imu_ms > IMU_CONFIRM_MAX_AGE_MS &&
+        (latest_data.gps_ret == 0 || latest_data.gps_ret == -EAGAIN) &&
+        latest_data.ldr_ret == 0 && latest_data.th_ret == 0) {
+        Drone_Status_ResetMotionConfirmation();
+        next_status_ms = INT64_MAX;
+    } else {
+        next_status_ms = Drone_Status_Update(&latest_data.imu, latest_data.imu_ret,
+                                            latest_data.gps_ret, latest_data.ldr_ret,
+                                            latest_data.th_ret, now_ms);
+    }
+
+    return previous_deadline != next_status_ms || previous_state != Drone_Status_Get();
+}
+
+void Modes_PublishIMU(const struct IMU_Data *sample, int ret)
+{
+    k_mutex_lock(&sensor_data_mutex, K_FOREVER);
+    int64_t now_ms = k_uptime_get();
+    if (ret == 0) {
+        if (latest_data.imu_ret == 0 && now_ms - last_imu_ms > IMU_CONFIRM_MAX_AGE_MS) {
+            Drone_Status_ResetMotionConfirmation();
+        }
+        latest_data.imu = *sample;
+        last_imu_ms = now_ms;
+    }
+    latest_data.imu_ret = ret;
+    bool changed = Modes_UpdateStatusLocked(now_ms);
+    k_mutex_unlock(&sensor_data_mutex);
+
+    /* Checking each new sample here avoids waking the main thread at 50 Hz. */
+    if (changed) {
+        k_sem_give(&modes_work);
+    }
+}
+
+void Modes_NotifyGPS(void)
+{
+    atomic_set(&gps_update_pending, 1);
+    k_sem_give(&modes_work);
+}
 
 /* Read LDR and TH independently of how often the current mode prints reports. */
 static void Slow_Sensor_Thread(void *a, void *b, void *c)
@@ -105,7 +170,11 @@ static void Slow_Sensor_Thread(void *a, void *b, void *c)
         if (th_ret == 0) {
             latest_data.th = th;
         }
+        bool changed = Modes_UpdateStatusLocked(k_uptime_get());
         k_mutex_unlock(&sensor_data_mutex);
+        if (changed) {
+            k_sem_give(&modes_work);
+        }
 
         /* Count each new valid measurement once, not each printed copy. */
         if (ldr_ret == 0) {
@@ -145,6 +214,8 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
         };
         if (k_msgq_put(&button_event_queue, &event, K_NO_WAIT) != 0) {
             printk("B1 event queue full; button transition ignored.\n");
+        } else {
+            k_sem_give(&modes_work);
         }
     }
 
@@ -158,6 +229,8 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
         };
         if (k_msgq_put(&button_event_queue, &event, K_NO_WAIT) != 0) {
             printk("B2 event queue full; button transition ignored.\n");
+        } else {
+            k_sem_give(&modes_work);
         }
     }
 
@@ -171,6 +244,8 @@ static void Modes_ButtonDebounceWork(struct k_work *work)
         };
         if (k_msgq_put(&button_event_queue, &event, K_NO_WAIT) != 0) {
             printk("B3 event queue full; button transition ignored.\n");
+        } else {
+            k_sem_give(&modes_work);
         }
     }
 }
@@ -199,6 +274,7 @@ static void Modes_HandleLogButton(const struct Button_Event *event)
         if (current_mode != MODE_ADVANCED) {
             mode_before_log = current_mode;
             current_mode = MODE_ADVANCED;
+            Mean_Data_Analysis_SetEnabled(false);
             log_cursor = 0U;
             Modes_ShowSelectedLog();
             next_report_ms = event->timestamp_ms;
@@ -213,6 +289,7 @@ static void Modes_HandleLogButton(const struct Button_Event *event)
 
     if (event->timestamp_ms - log_button_pressed_ms >= LOG_LONG_PRESS_MS) {
         current_mode = mode_before_log;
+        Mean_Data_Analysis_SetEnabled(current_mode == MODE_NORMAL);
         next_report_ms = event->timestamp_ms;
         printk("#LOG Returning to the previous mode.\n");
         return;
@@ -297,14 +374,13 @@ static void Modes_ProcessButtonEvents(void)
 int Modes_Init(void)
 {
     current_mode = MODE_TEST;
-    /* No successful reading is available yet; do not treat zeroed fields as valid. */
-    latest_data.gps_ret = -EAGAIN;
-    latest_data.position_ret = -EAGAIN;
-    latest_data.imu_ret = -EAGAIN;
-    latest_data.ldr_ret = -EAGAIN;
-    latest_data.th_ret = -EAGAIN;
     next_report_ms = k_uptime_get() + TEST_REPORT_MS;
     Mean_Data_Analysis_SetEnabled(false);
+
+    k_mutex_lock(&sensor_data_mutex, K_FOREVER);
+    status_started = true;
+    Modes_UpdateStatusLocked(k_uptime_get());
+    k_mutex_unlock(&sensor_data_mutex);
 
     /* Sensor acquisition continues even if button interrupt setup reports an error. */
     k_thread_create(&slow_sensor_thread, slow_sensor_stack,
@@ -390,35 +466,38 @@ void Modes_GetData(struct Modes_Data *data)
     k_mutex_unlock(&sensor_data_mutex);
 }
 
-/* Main calls this repeatedly; its return value tells main when to wake next. */
-int64_t Modes_Run(void)
+static void Modes_RefreshGPS(void)
 {
-    Modes_ProcessButtonEvents();
-    int64_t now_ms = k_uptime_get();
-
-    /* Process new GPS fixes in every mode; repeated updates are ignored. */
     GPS_Processing_Update();
     struct GPS_ProcessedData gps_processed = {0};
     int position_ret = GPS_Processing_GetData(&gps_processed);
 
     struct GPS_Data gps = {0};
-    struct IMU_Data imu = {0};
     int gps_ret = GPS_GetData(&gps);
-    int imu_ret = IMU_Processing_GetData(&imu);
 
     k_mutex_lock(&sensor_data_mutex, K_FOREVER);
     latest_data.gps = gps;
     latest_data.gps_processed = gps_processed;
     latest_data.position_ret = position_ret;
-    latest_data.imu = imu;
     latest_data.gps_ret = gps_ret;
-    latest_data.imu_ret = imu_ret;
-    int ldr_ret = latest_data.ldr_ret;
-    int th_ret = latest_data.th_ret;
     k_mutex_unlock(&sensor_data_mutex);
+}
 
-    /* State detection runs in every mode, independently of printing. */
-    Drone_Status_Update(&imu, imu_ret, gps_ret, ldr_ret, th_ret, now_ms);
+/* Process pending events and return the earliest scheduled wakeup. */
+int64_t Modes_Run(void)
+{
+    Modes_ProcessButtonEvents();
+    if (atomic_cas(&gps_update_pending, 1, 0)) {
+        Modes_RefreshGPS();
+    }
+    int64_t now_ms = k_uptime_get();
+
+    k_mutex_lock(&sensor_data_mutex, K_FOREVER);
+    if (now_ms >= next_status_ms) {
+        Modes_UpdateStatusLocked(now_ms);
+    }
+    int64_t wake_ms = next_status_ms;
+    k_mutex_unlock(&sensor_data_mutex);
 
     /* TEST/SIMU/ADVANCED set mode colours; NORMAL shows the tracker state. */
     enum RGB_Color color;
@@ -440,19 +519,24 @@ int64_t Modes_Run(void)
     }
 
     if (current_mode == MODE_NORMAL) {
-        Mean_Data_Analysis_PrintIfReady();
-        struct Modes_Data log_data;
-        Modes_GetData(&log_data);
-        Flash_Log_Record(&log_data, Drone_Status_Get(),
-                         (uint32_t)(now_ms / 1000));
+        if (now_ms >= Mean_Data_Analysis_NextDeadline()) {
+            Mean_Data_Analysis_PrintIfReady();
+        }
+        now_ms = k_uptime_get();
+        /* A flash deadline is the only reason to copy a logging snapshot. */
+        if (now_ms >= Flash_Log_NextDeadline(now_ms)) {
+            struct Modes_Data log_data;
+            Modes_GetData(&log_data);
+            Flash_Log_Record(&log_data, Drone_Status_Get(), now_ms);
+        }
+        wake_ms = MIN(wake_ms, Mean_Data_Analysis_NextDeadline());
+        wake_ms = MIN(wake_ms, Flash_Log_NextDeadline(k_uptime_get()));
     }
 
     /* The log browser stays quiet until a button requests a record. */
-    if (now_ms >= next_report_ms) {
+    if (current_mode != MODE_ADVANCED && k_uptime_get() >= next_report_ms) {
         int period_ms;
-        if (current_mode == MODE_ADVANCED) {
-            period_ms = APP_CYCLE_MS;
-        } else if (current_mode == MODE_SIMU) {
+        if (current_mode == MODE_SIMU) {
             Data_Sending_Run();
             period_ms = SIMU_REPORT_MS;
         } else {
@@ -470,7 +554,11 @@ int64_t Modes_Run(void)
         }
     }
 
-    /* Keep state processing responsive; button transitions arrive through GPIO IRQs. */
-    int64_t wake_ms = k_uptime_get() + APP_CYCLE_MS;
-    return next_report_ms < wake_ms ? next_report_ms : wake_ms;
+    return current_mode == MODE_ADVANCED ? wake_ms : MIN(wake_ms, next_report_ms);
+}
+
+void Modes_WaitForWork(int64_t wake_ms)
+{
+    /* An event arriving just before this wait leaves a token, so it is not lost. */
+    k_sem_take(&modes_work, wake_ms == INT64_MAX ? K_FOREVER : K_TIMEOUT_ABS_MS(wake_ms));
 }

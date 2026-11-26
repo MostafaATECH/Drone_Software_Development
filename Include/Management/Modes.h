@@ -36,5 +36,10 @@ void Modes_GetData(struct Modes_Data *data);
 
 /* Run one application cycle and return the next wake-up time in ms. */
 int64_t Modes_Run(void);
+void Modes_WaitForWork(int64_t wake_ms);
+
+/* Called from the sensor threads after publishing new data. */
+void Modes_NotifyGPS(void);
+void Modes_PublishIMU(const struct IMU_Data *sample, int ret);
 
 #endif

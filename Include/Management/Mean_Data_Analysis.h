@@ -2,6 +2,7 @@
 #define MEAN_DATA_ANALYSIS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "Drone_Hardware/IMU.h"
 #include "Drone_Hardware/LDR.h"
@@ -24,5 +25,8 @@ void Mean_Data_Analysis_AddEnvironment(const struct TH_Data *environment);
 
 /* Print the results when the 30-second window is complete. */
 void Mean_Data_Analysis_PrintIfReady(void);
+
+/* Earliest time the main thread needs to check for a statistics report. */
+int64_t Mean_Data_Analysis_NextDeadline(void);
 
 #endif

@@ -268,6 +268,17 @@ void Mean_Data_Analysis_AddEnvironment(
     k_mutex_unlock(&mean_data_mutex);
 }
 
+int64_t Mean_Data_Analysis_NextDeadline(void)
+{
+    k_mutex_lock(&mean_data_mutex, K_FOREVER);
+    int64_t deadline_ms = INT64_MAX;
+    if (analysis_enabled) {
+        deadline_ms = result_ready ? 0 : analysis_start_ms + ANALYSIS_WINDOW_MS;
+    }
+    k_mutex_unlock(&mean_data_mutex);
+    return deadline_ms;
+}
+
 /* Modes calls this in NORMAL; return quickly if no completed window is ready. */
 void Mean_Data_Analysis_PrintIfReady(void)
 {
