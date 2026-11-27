@@ -127,7 +127,7 @@ int64_t Flash_Log_NextDeadline(int64_t now_ms)
 }
 
 /* Build and persist one NORMAL-mode snapshot when the logging interval expires. */
-void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
+void Flash_Log_Record(const struct Sensor_Data *data, enum Drone_State state,
                       int64_t now_ms)
 {
     if (data == NULL || now_ms < Flash_Log_NextDeadline(now_ms)) {

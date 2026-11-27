@@ -12,7 +12,9 @@ target_sources(app PRIVATE
     src/Drone_Hardware/LDR.c
     src/Drone_Hardware/T_H.c
     src/Management/Drone_Status.c
-    src/Management/Modes.c
+    src/Management/Modes/Modes.c
+    src/Management/Modes/Buttons.c
+    src/Management/Modes/Sensor_Data.c
     src/Management/IMU_Processing.c
     src/Management/GPS_Processing.c
     src/Management/Mean_Data_Analysis.c

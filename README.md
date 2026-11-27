@@ -169,7 +169,9 @@ stateDiagram-v2
 - With an empty log, navigation reports `#LOG No stored record at that position.`
   A long B1 press reports that there is no record to delete.
 
-Button handling is implemented in [Modes.c](src/Management/Modes.c#L253).
+[Modes.c](src/Management/Modes/Modes.c) applies the button actions shown above.
+[Buttons.c](src/Management/Modes/Buttons.c) supplies the debounced press and
+release events.
 
 ### RGB output selection
 
@@ -177,7 +179,7 @@ Button handling is implemented in [Modes.c](src/Management/Modes.c#L253).
 
 The RGB diagram is a decision flow: choose the mode first, then use the
 tracker state when the mode is NORMAL. It does not require a separate RGB
-thread. [Modes.c](src/Management/Modes.c) chooses the colour and
+thread. [Modes.c](src/Management/Modes/Modes.c) chooses the colour and
 [RGB_LED.c](src/Output/RGB_LED.c) drives the active-low channels.
 
 | Operating mode | Tracker state | Colour | Channels on |
@@ -482,8 +484,8 @@ a frame. Range handling is still a known limitation.
 | IMU acquisition and angle processing | Target 50 Hz / 20 ms | `IMU_SAMPLE_RATE_HZ` in `IMU_Processing.c` |
 | GPS UART input | 9600 baud. The UART interrupt wakes the parser when a line is ready or the buffer needs draining. | Overlay and `GPS.c` |
 | New local GPS position/velocity | Once per new valid GGA update | `GPS_Processing.c`; receiver determines sentence rate |
-| LDR and TH acquisition | Every 2 seconds | `SLOW_SENSOR_MS` in `Modes.c` |
-| B1/B2/B3 button transitions | GPIO edge interrupts with 40 ms delayed debounce | `Modes.c` |
+| LDR and TH acquisition | Every 2 seconds | `SLOW_SENSOR_MS` in `Sensor_Data.c` |
+| B1/B2/B3 button transitions | GPIO edge interrupts with 40 ms delayed debounce | `Buttons.c` |
 | Main thread wakeups | Debounced buttons, new GPS data, tracker changes, or the next scheduled deadline | `Modes.c` |
 | TEST reports | Every 2 seconds | `TEST_REPORT_MS` in `Modes.c` |
 | NORMAL reports | Every 5 seconds | `NORMAL_REPORT_MS` in `Modes.c` |
@@ -524,8 +526,8 @@ report timing on the board before using that build for current measurements.
 ### Internal flash
 
 The firmware and the space reserved for the **ADVANCED-mode telemetry log**
-together account for **75.05 KiB of the STM32WL55JC's 256 KiB of internal flash
-(29.32%)**. This non-volatile storage keeps saved telemetry available after a
+together account for **74.85 KiB of the STM32WL55JC's 256 KiB of internal flash
+(29.24%)**. This non-volatile storage keeps saved telemetry available after a
 reset or power cycle.
 
 ### RAM and thread stacks
@@ -565,7 +567,9 @@ these budgets still needs to be measured on the board. [Zephyr Thread Analyzer](
 | `src/Management/IMU_Processing.c` | IMU sampling thread and gyro integration |
 | `src/Management/GPS_Processing.c` | Local East/North/Up coordinates and velocity |
 | `src/Management/Drone_Status.c` | State conditions, priority and confirmation times |
-| `src/Management/Modes.c` | B1 mode selection, B2/B3 log controls, slow-sensor cache and report scheduling |
+| `src/Management/Modes/Modes.c` | Mode transitions, log browser controls, LED selection, and report scheduling |
+| `src/Management/Modes/Buttons.c` | GPIO interrupts, debounce, and the button event queue |
+| `src/Management/Modes/Sensor_Data.c` | Slow-sensor thread, latest readings, GPS updates, and tracker-state timing |
 | `src/Management/Mean_Data_Analysis.c` | NORMAL-mode statistics |
 | `src/advanced mode/Flash_Log.c` | NVS-backed internal-Flash ring and record display |
 | `src/Monitoring/Serial_Monitoring.c` | TEST/NORMAL text output |
@@ -576,6 +580,10 @@ these budgets still needs to be measured on the board. [Zephyr Thread Analyzer](
 | `confs/prj_nucleo_wl55jc.conf` | Zephyr configuration |
 | `assets/` | Three diagrams and the LED decision-table image |
 | `src/Test/` | Local diagnostics and logs; ignored by Git |
+
+`Include/Management/Modes.h` is the interface for starting and running the mode
+loop. Sensor threads and reports exchange readings through
+`Include/Management/Sensor_Data.h`.
 
 ## Build and flash
 

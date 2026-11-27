@@ -11,15 +11,16 @@
 #include "Management/Mean_Data_Analysis.h"
 #include "Management/Drone_Status.h"
 #include "Management/Modes.h"
+#include "Management/Sensor_Data.h"
 
 #include "Monitoring/Serial_Monitoring.h"
 
 /* Print one report. Modes chooses the interval and updates data separately. */
 void Serial_Monitoring_Run(void)
 {
-    struct Modes_Data readings;
+    struct Sensor_Data readings;
     /* Take one copy instead of triggering more physical sensor measurements. */
-    Modes_GetData(&readings);
+    Sensor_Data_GetSnapshot(&readings);
     struct GPS_Data gps = readings.gps;
     struct IMU_Data imu = readings.imu;
     struct LDR_Data ldr = readings.ldr;

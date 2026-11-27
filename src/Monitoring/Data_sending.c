@@ -11,7 +11,7 @@
 #include "Management/GPS_Processing.h"
 #include "Management/Mean_Data_Analysis.h"
 #include "Management/Drone_Status.h"
-#include "Management/Modes.h"
+#include "Management/Sensor_Data.h"
 
 #include "Monitoring/Data_sending.h"
 
@@ -27,8 +27,8 @@ void Data_Sending_Run(void)
 {
     SIMU_Data data = {0};
     /* Acquisition runs separately; this function only formats a report. */
-    struct Modes_Data readings;
-    Modes_GetData(&readings);
+    struct Sensor_Data readings;
+    Sensor_Data_GetSnapshot(&readings);
     struct GPS_Data gps = readings.gps;
     struct IMU_Data imu = readings.imu;
     struct LDR_Data ldr = readings.ldr;
@@ -59,7 +59,7 @@ void Data_Sending_Run(void)
         data.altitude = 0.0;     // ALT
     }
 
-    /* Modes updates GPS processing even when we are not sending frames. */
+    /* Sensor_Data refreshes the GPS position independently of reporting. */
     struct GPS_ProcessedData gps_processed = readings.gps_processed;
     int position_ret = readings.position_ret;
 

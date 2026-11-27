@@ -1,7 +1,7 @@
 
 /* Receive GPS text over UART and publish the latest parsed GGA sentence. */
 #include "Drone_Hardware/GPS.h"
-#include "Management/Modes.h"
+#include "Management/Sensor_Data.h"
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -285,7 +285,7 @@ int GPS_Read( struct GPS_Data *data )
                     gps_data = parsed_data;
                     gps_data_received = true;
                     k_mutex_unlock( &gps_data_mutex );
-                    Modes_NotifyGPS();
+                    Sensor_Data_NotifyGPS();
                 }
             }
 

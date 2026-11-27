@@ -2,7 +2,7 @@
 #define FLASH_LOG_H
 
 #include <stdint.h>
-#include "Management/Modes.h"
+#include "Management/Sensor_Data.h"
 #include "Management/Drone_Status.h"
 
 /* One entry every 30 seconds; the NVS ring retains the latest 16 entries. */
@@ -12,7 +12,7 @@
 int Flash_Log_Init(void);
 
 /* Store a telemetry snapshot when the periodic NORMAL-mode interval is due. */
-void Flash_Log_Record(const struct Modes_Data *data, enum Drone_State state,
+void Flash_Log_Record(const struct Sensor_Data *data, enum Drone_State state,
                       int64_t now_ms);
 
 /* Next log write in uptime milliseconds, or INT64_MAX if flash is unavailable. */
