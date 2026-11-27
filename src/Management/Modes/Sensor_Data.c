@@ -2,7 +2,7 @@
 #include "Management/Sensor_Data.h"
 #include "Management/Drone_Status.h"
 #include "Management/Mean_Data_Analysis.h"
-#include "Modes_Internal.h"
+#include "Management/Modes_Internal.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>

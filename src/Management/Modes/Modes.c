@@ -1,14 +1,14 @@
 /* Decide what each operating mode does and when the main loop should wake again. */
 #include "Management/Modes.h"
+#include "Management/Buttons.h"
 #include "Management/Drone_Status.h"
 #include "Management/Mean_Data_Analysis.h"
+#include "Management/Modes_Internal.h"
 #include "Management/Sensor_Data.h"
 #include "advanced mode/Flash_Log.h"
 #include "Monitoring/Serial_Monitoring.h"
 #include "Monitoring/Data_sending.h"
 #include "Output/RGB_LED.h"
-#include "Buttons.h"
-#include "Modes_Internal.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>

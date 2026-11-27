@@ -1,6 +1,6 @@
 /* Turn board GPIO interrupts into debounced button events for the main loop. */
-#include "Buttons.h"
-#include "Modes_Internal.h"
+#include "Management/Buttons.h"
+#include "Management/Modes_Internal.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
