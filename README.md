@@ -24,6 +24,7 @@ see [Known limitations](#known-limitations).
 - [Hardware and wiring](#hardware-and-wiring)
 - [Operating modes](#operating-modes)
 - [State machines and RGB indicators](#state-machines-and-rgb-indicators)
+  - [ADVANCED mode state machine](#advanced-mode-state-machine)
 - [Serial monitoring](#serial-monitoring)
 - [Internal Flash data logging](#internal-flash-data-logging)
 - [Simulator serial frames](#simulator-serial-frames)
@@ -88,11 +89,8 @@ TEST -> NORMAL -> SIMU -> TEST
 | ADVANCED | Browse and delete stored records | On button press | Blue |
 
 B1, B2, and B3 use GPIO interrupts on both edges with a 40 ms debounce time.
-B1 cycles TEST, NORMAL, and SIMU. B2 enters ADVANCED from the current mode;
-short B2 presses move backward to older records, and a one-second hold returns
-to the mode active when ADVANCED was entered. B3 moves forward to newer
-records. A one-second B1 hold deletes the selected record; a short B1 press
-does nothing in ADVANCED. Leaving ADVANCED restores the previous mode.
+See the [ADVANCED mode state machine](#advanced-mode-state-machine) for the
+record browser controls.
 Mode changes do not restart sensor acquisition, reset IMU angles, or choose a
 new GPS origin. Entering NORMAL starts a fresh statistics window; leaving
 NORMAL discards its unfinished window.
@@ -137,14 +135,41 @@ missing satellite fix alone does not trigger PROBLEM, as required by NM5.
 FLYING is an IMU-motion estimate, not proof of airborne flight. Persistent
 zero acceleration is a known validation gap described below.
 
-### Operating-mode state machine
+### ADVANCED mode state machine
 
-[![Operating modes state machine](assets/Modes%20State%20Machine.png)](assets/Modes%20State%20Machine.png)
+Open the serial terminal before entering ADVANCED. The browser prints `#LOG`
+lines and shows the selected entry as `record X of Y`, with record 1 being the
+oldest. Periodic reports and simulator frames pause while the browser is open.
+For a long press, hold the button for at least one second, then release it.
 
-Implemented in [Modes.c](src/Management/Modes.c). B1 cycles through TEST,
-NORMAL, and SIMU. B2 enters ADVANCED and remembers the previous mode; B3
-browses forward and long B1 presses delete the selected record. A long B2
-press returns to the remembered mode.
+```mermaid
+stateDiagram-v2
+    state "TEST, NORMAL, or SIMU" as PreviousMode
+    PreviousMode --> ADVANCED: B2 press / remember current mode
+    ADVANCED --> PreviousMode: B2 long release / restore remembered mode
+
+    state ADVANCED {
+        state HasRecords <<choice>>
+        state "Browsing records" as Browsing
+        state "No stored records" as Empty
+        [*] --> HasRecords
+        HasRecords --> Browsing: Records exist / show oldest
+        HasRecords --> Empty: Log is empty
+        Browsing --> Browsing: B2 short release / show older<br/>B3 press / show newer<br/>B1 long release / delete record, others remain
+        Browsing --> Empty: B1 long release / delete last record
+    }
+```
+
+- Navigation wraps in both directions. B2 from the oldest record shows the
+  newest, and B3 from the newest shows the oldest.
+- A short B1 press has no effect. After a successful deletion, the browser
+  shows the next newer entry, or the newest remaining entry if the deleted one
+  was last in the list.
+- Use a separate B2 press to move back or exit after opening ADVANCED.
+- With an empty log, navigation reports `#LOG No stored record at that position.`
+  A long B1 press reports that there is no record to delete.
+
+Button handling is implemented in [Modes.c](src/Management/Modes.c#L253).
 
 ### RGB output selection
 
@@ -373,28 +398,18 @@ zero after a reboot.
 
 The ring keeps the newest 16 entries, or up to 8 minutes of continuous NORMAL
 logging. The 30-second interval provides a useful history while keeping Flash
-activity out of the 10 Hz SIMU path. TEST, SIMU, and ADVANCED do not write.
+snapshot writes out of the 10 Hz SIMU path.
 Data uses the board's 10 KiB storage partition at the end of the STM32WL55JC's
 256 KiB internal Flash; the application image is limited to the first 246 KiB.
 Zephyr NVS rotates erase sectors, uses write-completion metadata and data CRC,
 and ignores incomplete writes after power loss. The ring overwrites old
-records as it fills.
-
-For retrieval, press B2 to enter ADVANCED. The oldest retained record is
-selected on entry. Short B3 presses move forward to newer records; B2 moves
-backward to older records. Both directions wrap at the ends. Hold B1 for one
-second to delete the selected record; NVS persists the deletion across resets.
-Hold B2 for one second to return to the mode that was active before entering
-ADVANCED. Log output uses `#LOG` lines. If no records have been recorded yet,
-the terminal reports that the ring is empty. A reset preserves the ring and
-its record order.
+records as it fills. NVS preserves the remaining records and their order across
+resets, including after a deletion in [ADVANCED](#advanced-mode-state-machine).
 
 ## Simulator serial frames
 
 SIMU uses the same ST-LINK port at 115200 8N1. It sends one ASCII frame every
-100 ms, with no normal reports or statistics mixed in. B2 changes to ADVANCED,
-so the frame stream pauses while records are browsed and resumes when a long
-B2 press returns to SIMU.
+100 ms, with no normal reports or statistics mixed in.
 The current implementation uses a **221-byte frame including CRLF**.
 
 ```text
@@ -602,11 +617,11 @@ student's VS Code task paths are correct.
 7. Press B1 to enter SIMU. Confirm purple and frames at 100 ms. Close the
    serial terminal before opening the simulator. Check frame length, checksum,
    flags and sequence.
-8. From SIMU, press B2 to enter ADVANCED. Confirm the oldest retained record
-   appears; use B3 to browse forward and B2 to browse backward. Hold B2 for one
-   second to return to SIMU and confirm frames resume.
+8. From SIMU, open the [ADVANCED browser](#advanced-mode-state-machine). Check
+   that it shows the oldest record on entry, that browsing works in both
+   directions, and that the SIMU frames resume after exiting.
 9. After at least one NORMAL log entry exists, power-cycle the board, enter
-   ADVANCED with B2, and confirm the record remains. Hold B2 to return to TEST.
+   ADVANCED, and confirm the record remains. Exit and confirm TEST resumes.
    Record any failures instead of treating a later successful restart as proof
    of a permanent repair.
 
